@@ -429,21 +429,38 @@ export const BackendService = {
     return creds.isConfigured;
   },
 
+  // Remember tables missing from the current Supabase schema cache (per project) to avoid repeated warning spam
+  _missingTablesProject: null,
+  _missingTables: new Set(),
+
   // 1. Generic Table Reader
   async getData(sheetName) {
     const table = TABLE_MAP[sheetName] || sheetName.toLowerCase();
     const sb = getSupabase();
+    const creds = getSupabaseCredentials();
+    if (this._missingTablesProject !== creds.projectId) {
+      this._missingTablesProject = creds.projectId;
+      this._missingTables.clear();
+    }
+
     let rows = [];
     let isLiveSuccess = false;
 
-    if (this.isLiveSupabase() && sb) {
+    const skipRemoteMissing = table === 'settings_customer_types' && this._missingTables.has(table);
+    if (this.isLiveSupabase() && sb && !skipRemoteMissing) {
       try {
         const { data, error } = await sb.from(table).select('*');
         if (error) throw error;
         rows = (data || []).map(normalizeRow);
         isLiveSuccess = true;
       } catch (e) {
-        console.warn(`Supabase query error on ${table}:`, e.message);
+        const msg = String(e?.message || '');
+        const isMissingTable = e?.code === 'PGRST205' || /Could not find the table|does not exist/i.test(msg);
+        if (isMissingTable && table === 'settings_customer_types') {
+          this._missingTables.add(table);
+        } else {
+          console.warn(`Supabase query error on ${table}:`, msg);
+        }
       }
     }
 
