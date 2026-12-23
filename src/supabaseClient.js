@@ -5,21 +5,24 @@
 import { createClient } from '@supabase/supabase-js';
 
 // Target project configuration
-const TARGET_PROJECT_ID = 'mthixwvweauvufcijeyt';
-const TARGET_URL = 'https://mthixwvweauvufcijeyt.supabase.co';
-const TARGET_KEY = 'sb_publishable_CuchA2ycs_qef43r066CjA_nxq4aK0o';
+const TARGET_PROJECT_ID = 'tkrttsmspgvcryfjejej';
+const TARGET_URL = 'https://tkrttsmspgvcryfjejej.supabase.co';
+const TARGET_KEY = 'sb_publishable_vW3njY0ETCekPpP2yKsAlw_2DnJV3pC';
 
 // Read process or Vite environment variables
 const envUrl = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_SUPABASE_URL) || (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL);
 const envProjId = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_SUPABASE_PROJECT_ID) || (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_PROJECT_ID);
 const envKey = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_SUPABASE_ANON_KEY) || (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_ANON_KEY);
 
-// If system env contains the old initial placeholder/project (tkrttsmspgvcryfjejej), bypass it
-const cleanEnvUrl = (envUrl && !envUrl.includes('tkrttsmspgvcryfjejej')) ? envUrl : null;
-const cleanEnvProjId = (envProjId && !envProjId.includes('tkrttsmspgvcryfjejej')) ? envProjId : null;
-const cleanEnvKey = (envKey && !envKey.includes('vW3njY0ETCekPpP2yKsAlw_2DnJV3pC')) ? envKey : null;
+const isPlaceholderOrOldUrl = (v) => !v || !String(v).trim() || /your-project-id|xyzcompany|mthixwvweauvufcijeyt/i.test(String(v));
+const isPlaceholderOrOldKey = (v) => !v || !String(v).trim() || /your-anon-key|CuchA2ycs_qef43r066CjA_nxq4aK0o/i.test(String(v));
 
-const derivedUrl = cleanEnvProjId ? `https://${cleanEnvProjId.trim().replace(/^https?:\/\//i, '').split('.')[0]}.supabase.co` : null;
+// Bypass placeholder or previous project env values if still present
+const cleanEnvUrl = !isPlaceholderOrOldUrl(envUrl) ? String(envUrl).trim() : null;
+const cleanEnvProjId = !isPlaceholderOrOldUrl(envProjId) ? String(envProjId).trim() : null;
+const cleanEnvKey = !isPlaceholderOrOldKey(envKey) ? String(envKey).trim() : null;
+
+const derivedUrl = cleanEnvProjId ? `https://${cleanEnvProjId.replace(/^https?:\/\//i, '').split('.')[0]}.supabase.co` : null;
 const DEFAULT_URL = cleanEnvUrl || derivedUrl || TARGET_URL;
 const DEFAULT_KEY = cleanEnvKey || TARGET_KEY;
 
@@ -27,8 +30,8 @@ export function getSupabaseCredentials() {
   let localUrl = typeof localStorage !== 'undefined' ? localStorage.getItem('SP_SUPABASE_URL') : null;
   let localKey = typeof localStorage !== 'undefined' ? localStorage.getItem('SP_SUPABASE_ANON_KEY') : null;
 
-  // Clear stale cached project from old database
-  if (localUrl && localUrl.includes('tkrttsmspgvcryfjejej')) {
+  // Clear stale or placeholder cached project values
+  if ((localUrl && isPlaceholderOrOldUrl(localUrl)) || (localKey && isPlaceholderOrOldKey(localKey))) {
     try {
       localStorage.removeItem('SP_SUPABASE_URL');
       localStorage.removeItem('SP_SUPABASE_ANON_KEY');
@@ -41,7 +44,7 @@ export function getSupabaseCredentials() {
   const key = localKey || DEFAULT_KEY;
   const match = (url || '').match(/^https?:\/\/([^.]+)\.supabase\.co/i);
   const projectId = match ? match[1] : (url || '').replace(/^https?:\/\//i, '').split('.')[0];
-  const isConfigured = Boolean(url && key && !url.includes('xyzcompany.supabase.co'));
+  const isConfigured = Boolean(url && key && !isPlaceholderOrOldUrl(url) && !isPlaceholderOrOldKey(key));
   return { url: url || DEFAULT_URL, key: key || DEFAULT_KEY, projectId, isConfigured };
 }
 

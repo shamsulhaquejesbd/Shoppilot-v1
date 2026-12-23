@@ -26,12 +26,12 @@ CST1003,Prime Consumer Corp,Corporate,01933445566,prime@example.com,Gulshan-1 Dh
     category: 'Master Data',
     icon: 'fas fa-boxes',
     primaryKey: 'product_id',
-    description: 'Product catalog, barcode/SKU, category, brand, pack size (UPC), cost price, and retail sale price',
-    headers: ['product_id', 'product_name', 'category_id', 'brand_id', 'upc', 'unit_price', 'sale_price', 'mrp_price', 'stock', 'reorder_level', 'expiry_date', 'status'],
-    sampleCSV: `product_id,product_name,category_id,brand_id,upc,unit_price,sale_price,mrp_price,stock,reorder_level,expiry_date,status
-P1001,Parachute Pure Coconut Oil 200ml,C0001,B0003,24,110.00,135.00,145.00,120,20,2027-12-31,Active
-P1002,Dettol Original Soap 75g (Pack of 3),C0002,B0002,48,95.00,118.00,125.00,240,30,2028-06-30,Active
-P1003,Vasmol Black Henna Cream 12ml,C0001,B0001,192,20.00,25.00,30.00,500,50,2027-08-31,Active`
+    description: 'Product catalog, category, brand, pack size (UPC / Box), pata size, default unit (Box/Pata/Pcs), cost price, and retail sale price',
+    headers: ['product_id', 'product_name', 'category_id', 'brand_id', 'upc', 'pata_size', 'default_unit', 'unit_price', 'sale_price', 'mrp_price', 'stock', 'reorder_level', 'expiry_date', 'status'],
+    sampleCSV: `product_id,product_name,category_id,brand_id,upc,pata_size,default_unit,unit_price,sale_price,mrp_price,stock,reorder_level,expiry_date,status
+P1001,Parachute Pure Coconut Oil 200ml,C0001,B0003,24,12,pata,110.00,135.00,145.00,120,20,2027-12-31,Active
+P1002,Dettol Original Soap 75g (Pack of 3),C0002,B0002,48,12,pata,95.00,118.00,125.00,240,30,2028-06-30,Active
+P1003,Vasmol Black Henna Cream 12ml,C0001,B0001,192,12,pata,20.00,25.00,30.00,500,50,2027-08-31,Active`
   },
   {
     id: 'transactions_purchase',

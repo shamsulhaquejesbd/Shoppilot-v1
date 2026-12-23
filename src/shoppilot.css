@@ -1353,18 +1353,26 @@ body.dark-mode .pagination-info span {
     color: #ffffff;
     border: none;
     border-radius: 5px;
-    padding: 4px 6px;
-    font-size: 0.72rem;
+    padding: 4px 4px;
+    font-size: 0.68rem;
     font-weight: 700;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 3px;
+    white-space: nowrap;
     transition: all 0.15s ease;
 }
 .btn-top-sku-pickup:hover {
     background: #3651d4;
+}
+.btn-top-sku-pickup.pata {
+    background: #145343;
+    color: #ffffff;
+}
+.btn-top-sku-pickup.pata:hover {
+    background: #0f3f33;
 }
 .btn-top-sku-pickup.secondary {
     background: #f1f5f9;
@@ -5914,6 +5922,14 @@ body.dark-mode .btn-print-pill:hover {
 [data-theme="dark"] .btn-top-sku-pickup:hover {
     background: #1d4ed8 !important;
 }
+[data-theme="dark"] .btn-top-sku-pickup.pata {
+    background: #10b981 !important;
+    color: #052e23 !important;
+}
+[data-theme="dark"] .btn-top-sku-pickup.pata:hover {
+    background: #059669 !important;
+    color: #ffffff !important;
+}
 [data-theme="dark"] .btn-top-sku-pickup.secondary {
     background: #1e293b !important;
     color: #cbd5e1 !important;
@@ -8672,6 +8688,13 @@ body.strip-modal-open {
     .prod-pack-grid > div:last-child {
         grid-column: 1 / -1;
     }
+}
+
+.pos-qty-pill-row {
+    border-top: none !important;
+    margin-top: 0 !important;
+    padding: 2px 0 !important;
+    min-width: 268px;
 }
 
 

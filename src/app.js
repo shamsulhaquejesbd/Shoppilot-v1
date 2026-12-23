@@ -382,7 +382,7 @@ window.openSupabaseConfigModalInternal = function() {
               <button type="button" id="btnCopySql" class="btn btn-primary" onclick="copySupabaseSql()" style="background:#10b981; border-color:#059669; font-weight:700; font-size:0.82rem; height:36px; padding:0 14px; box-shadow:0 2px 6px rgba(16,185,129,0.3);">
                 <i class="fas fa-copy"></i> Copy Complete SQL Schema
               </button>
-              <a id="cfg_btn_open_sql" href="https://supabase.com/dashboard/project/mthixwvweauvufcijeyt/sql/new" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="font-weight:700; font-size:0.82rem; height:36px; padding:0 14px; text-decoration:none; display:inline-flex; align-items:center; gap:6px; background:#ffffff; border:1px solid #93c5fd; color:#1d4ed8;">
+              <a id="cfg_btn_open_sql" href="https://supabase.com/dashboard/project/tkrttsmspgvcryfjejej/sql/new" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="font-weight:700; font-size:0.82rem; height:36px; padding:0 14px; text-decoration:none; display:inline-flex; align-items:center; gap:6px; background:#ffffff; border:1px solid #93c5fd; color:#1d4ed8;">
                 <i class="fas fa-external-link-alt"></i> Open Supabase SQL Editor
               </a>
               <button type="button" class="btn btn-secondary" onclick="toggleSupabaseSqlView()" style="font-weight:600; font-size:0.82rem; height:36px; padding:0 12px; background:#ffffff; border:1px solid #cbd5e1;">
@@ -454,16 +454,16 @@ window.openSupabaseConfigModalInternal = function() {
   // Populate credentials
   const creds = getSupabaseCredentials();
   const urlInp = document.getElementById('cfg_sb_url');
-  if (urlInp) urlInp.value = creds.url || 'https://mthixwvweauvufcijeyt.supabase.co';
+  if (urlInp) urlInp.value = creds.url || 'https://tkrttsmspgvcryfjejej.supabase.co';
   const keyInp = document.getElementById('cfg_sb_key');
-  if (keyInp) keyInp.value = creds.key || 'sb_publishable_CuchA2ycs_qef43r066CjA_nxq4aK0o';
+  if (keyInp) keyInp.value = creds.key || 'sb_publishable_vW3njY0ETCekPpP2yKsAlw_2DnJV3pC';
   const projInp = document.getElementById('cfg_sb_project_id');
   if (projInp) {
-    projInp.value = creds.projectId || 'mthixwvweauvufcijeyt';
+    projInp.value = creds.projectId || 'tkrttsmspgvcryfjejej';
   }
   const btnSql = document.getElementById('cfg_btn_open_sql');
   if (btnSql) {
-    btnSql.href = `https://supabase.com/dashboard/project/${creds.projectId || 'mthixwvweauvufcijeyt'}/sql/new`;
+    btnSql.href = `https://supabase.com/dashboard/project/${creds.projectId || 'tkrttsmspgvcryfjejej'}/sql/new`;
   }
 
   // Populate SQL textarea

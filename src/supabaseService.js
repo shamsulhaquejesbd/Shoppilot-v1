@@ -3289,7 +3289,9 @@ export const BackendService = {
         const prod = (products || []).find(p => String(p.Product_ID || p.product_id).trim() === pid) || {};
         const matchingBatches = (batches || []).filter(x => String(x.id).trim() === pid);
         const bestBatch = matchingBatches.find(x => parseFloat(x.stock) > 0) || matchingBatches[0] || {};
-        const upc = parseInt(bestBatch.upc || prod.UPC || prod.upc) || 1;
+        const upc = Math.max(1, parseInt(bestBatch.upc || prod.UPC || prod.upc) || 1);
+        const rawPata = bestBatch.pataSize !== undefined ? bestBatch.pataSize : (prod.Pata_Size !== undefined ? prod.Pata_Size : prod.pata_size);
+        const pataSize = Math.max(1, Math.min(upc, parseInt(rawPata, 10) || (upc >= 10 ? 10 : upc)));
         const stockPcs = parseFloat(bestBatch.stock !== undefined ? bestBatch.stock : (prod.Stock || prod.stock || 0)) || 0;
         const price = parseFloat(bestBatch.price || prod.Sale_Price || prod.sale_price) || 0;
         const catId = prod.Category_ID || prod.category_id || bestBatch.category;
@@ -3303,6 +3305,7 @@ export const BackendService = {
           price: price,
           stock: stockPcs,
           upc: upc,
+          pataSize: pataSize,
           ctn: Math.floor(stockPcs / upc),
           batch: bestBatch.batch || '',
           warehouseId: bestBatch.warehouseId || 'W001',
@@ -4470,8 +4473,12 @@ export const BackendService = {
       Object.keys(r).forEach(k => {
         const val = r[k];
         const trimmedKey = k.trim();
-        clean[trimmedKey] = (typeof val === 'string') ? val.trim() : val;
-        clean[trimmedKey.toLowerCase()] = clean[trimmedKey];
+        const cleanedVal = (typeof val === 'string') ? val.trim() : val;
+        const lowerKey = trimmedKey.toLowerCase();
+        clean[trimmedKey] = cleanedVal;
+        clean[lowerKey] = cleanedVal;
+        if (lowerKey === 'pata size' || lowerKey === 'pata') clean.pata_size = cleanedVal;
+        if (lowerKey === 'default unit' || lowerKey === 'unit') clean.default_unit = cleanedVal;
       });
       return clean;
     });
