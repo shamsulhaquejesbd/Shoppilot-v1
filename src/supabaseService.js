@@ -42,6 +42,8 @@ export function normalizeRow(row) {
     mrp_price: 'MRP_Price',
     reorder_level: 'Reorder_Level',
     expiry_date: 'Expiry_Date',
+    pata_size: 'Pata_Size',
+    default_unit: 'Default_Unit',
     category_name: 'Category_Name',
     brand_name: 'Brand_Name',
     warehouse_id: 'Warehouse_ID',
@@ -170,6 +172,37 @@ export function saveLocalCustomerType(id, type) {
         map[String(id).trim()] = String(type).trim();
         localStorage.setItem('SP_CUSTOMER_TYPES', JSON.stringify(map));
       }
+    }
+  } catch (e) {}
+}
+
+// Local & memory cache for product Box/Pata/Pcs unit settings
+const memoryProductUnitsMap = {};
+
+export function getLocalProductUnitsMap() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const stored = localStorage.getItem('SP_PRODUCT_UNITS');
+      const parsed = stored ? JSON.parse(stored) : {};
+      return { ...memoryProductUnitsMap, ...parsed };
+    }
+  } catch (e) {}
+  return { ...memoryProductUnitsMap };
+}
+
+export function saveLocalProductUnits(id, pataSize, defaultUnit) {
+  try {
+    const key = String(id || '').trim();
+    if (!key) return;
+    const entry = {
+      pata_size: Math.max(1, parseInt(pataSize, 10) || 1),
+      default_unit: (defaultUnit === 'box' || defaultUnit === 'pcs') ? defaultUnit : 'pata'
+    };
+    memoryProductUnitsMap[key] = entry;
+    if (typeof localStorage !== 'undefined') {
+      const map = getLocalProductUnitsMap();
+      map[key] = entry;
+      localStorage.setItem('SP_PRODUCT_UNITS', JSON.stringify(map));
     }
   } catch (e) {}
 }
@@ -478,6 +511,27 @@ export const BackendService = {
       });
     }
 
+    if (table === 'products' || sheetName === 'Products') {
+      const localUnitsMap = getLocalProductUnitsMap();
+      finalRows = finalRows.map(p => {
+        const pid = String(p.Product_ID || p.product_id || '').trim();
+        const upcNum = Math.max(1, parseInt(p.UPC || p.upc || 1, 10) || 1);
+        const cached = pid ? localUnitsMap[pid] : null;
+        const rawPata = p.Pata_Size !== undefined ? p.Pata_Size : (p.pata_size !== undefined ? p.pata_size : (cached ? cached.pata_size : undefined));
+        const fallbackPata = upcNum >= 10 ? 10 : upcNum;
+        const pataSize = Math.max(1, Math.min(upcNum, parseInt(rawPata, 10) || fallbackPata));
+        const rawUnit = p.Default_Unit || p.default_unit || (cached ? cached.default_unit : 'pata');
+        const defaultUnit = (rawUnit === 'box' || rawUnit === 'pcs') ? rawUnit : 'pata';
+        return {
+          ...p,
+          Pata_Size: pataSize,
+          pata_size: pataSize,
+          Default_Unit: defaultUnit,
+          default_unit: defaultUnit
+        };
+      });
+    }
+
     return finalRows;
   },
 
@@ -524,6 +578,11 @@ export const BackendService = {
     }
 
     const upc = String(data.UPC || data.upc || '1');
+    const upcNum = Math.max(1, parseInt(upc, 10) || 1);
+    const rawPata = data.Pata_Size !== undefined ? data.Pata_Size : data.pata_size;
+    const pataSize = Math.max(1, Math.min(upcNum, parseInt(rawPata, 10) || (upcNum >= 10 ? 10 : upcNum)));
+    const rawDefaultUnit = String(data.Default_Unit || data.default_unit || 'pata').toLowerCase();
+    const defaultUnit = (rawDefaultUnit === 'box' || rawDefaultUnit === 'pcs') ? rawDefaultUnit : 'pata';
     const barcode = String(data.Barcode !== undefined ? data.Barcode : (data.barcode || '')).trim();
     const stock = parseFloat(data.Stock !== undefined ? data.Stock : data.stock) || 0;
     const unitPrice = parseFloat(data.Unit_Price !== undefined ? data.Unit_Price : data.unit_price) || 0;
@@ -533,15 +592,23 @@ export const BackendService = {
     const status = data.Status || data.status || 'Active';
     const warehouseId = data.Warehouse_ID || data.warehouse_id || data.warehouse || '';
 
-    // Verify foreign keys exist in Supabase to prevent constraint failure
+    // Verify foreign keys exist in Supabase to prevent constraint failure (never wipe IDs if lookup fails due to network error)
     if (this.isLiveSupabase() && sb) {
       if (categoryId) {
-        const { data: catExists } = await sb.from('categories').select('category_id').eq('category_id', categoryId).maybeSingle();
-        if (!catExists) categoryId = null;
+        try {
+          const { data: catExists, error: catErr } = await sb.from('categories').select('category_id').eq('category_id', categoryId).maybeSingle();
+          if (!catErr && !catExists) categoryId = null;
+        } catch (catEx) {
+          console.warn('Category check skipped due to network issue:', catEx?.message || catEx);
+        }
       }
       if (brandId) {
-        const { data: brandExists } = await sb.from('brands').select('brand_id').eq('brand_id', brandId).maybeSingle();
-        if (!brandExists) brandId = null;
+        try {
+          const { data: brandExists, error: brandErr } = await sb.from('brands').select('brand_id').eq('brand_id', brandId).maybeSingle();
+          if (!brandErr && !brandExists) brandId = null;
+        } catch (brandEx) {
+          console.warn('Brand check skipped due to network issue:', brandEx?.message || brandEx);
+        }
       }
     }
 
@@ -552,6 +619,8 @@ export const BackendService = {
       category_id: categoryId,
       brand_id: brandId,
       upc: upc,
+      pata_size: pataSize,
+      default_unit: defaultUnit,
       barcode: barcode,
       stock: stock,
       reorder_level: reorderLevel,
@@ -562,18 +631,62 @@ export const BackendService = {
       mrp_price: mrpPrice
     };
 
+    const isNetworkError = (err) => {
+      const msg = String((err && (err.message || err)) || '');
+      return /NetworkError|Failed to fetch|Load failed|fetch failed|ERR_NETWORK|ERR_INTERNET_DISCONNECTED|aborted/i.test(msg);
+    };
+
     if (this.isLiveSupabase() && sb) {
-      let { error: prodErr } = await sb.from('products').upsert([productPayload]);
-      if (prodErr && prodErr.message && prodErr.message.includes('barcode')) {
-        // Fallback gracefully without barcode column if Supabase table hasn't added column yet
-        const fallbackPayload = { ...productPayload };
-        delete fallbackPayload.barcode;
-        const resFallback = await sb.from('products').upsert([fallbackPayload]);
-        prodErr = resFallback.error;
+      let attemptPayload = { ...productPayload };
+      let prodErr = null;
+      const optionalCols = ['barcode', 'pata_size', 'default_unit'];
+      const strippedCols = [];
+      let networkAttempts = 0;
+
+      for (let i = 0; i < optionalCols.length + 4; i++) {
+        try {
+          const res = await sb.from('products').upsert([attemptPayload], { onConflict: 'product_id' });
+          prodErr = res.error;
+        } catch (fetchEx) {
+          prodErr = { message: fetchEx?.message || String(fetchEx), code: '', details: '', hint: '' };
+        }
+        if (!prodErr) break;
+
+        if (isNetworkError(prodErr) && networkAttempts < 2) {
+          networkAttempts += 1;
+          await new Promise(resolve => setTimeout(resolve, networkAttempts === 1 ? 400 : 900));
+          continue;
+        }
+
+        const errText = `${prodErr.message || ''} ${prodErr.details || ''} ${prodErr.hint || ''}`;
+        const missingCol = optionalCols.find(col => col in attemptPayload && errText.includes(col));
+        if (missingCol) {
+          delete attemptPayload[missingCol];
+          strippedCols.push(missingCol);
+          continue;
+        }
+        break;
       }
+
       if (prodErr) {
-        console.error('Supabase save product error:', prodErr);
-        throw new Error(prodErr.message || 'Error saving product to database');
+        if (isNetworkError(prodErr)) {
+          console.warn('Supabase save product unreachable (network error):', prodErr.message || prodErr);
+          return {
+            success: false,
+            isNetworkError: true,
+            error: 'Could not reach Supabase right now due to a network or connection error. Please check your internet connection, VPN/ad-blocker, or confirm your Supabase project is active, then try again.'
+          };
+        }
+        console.warn('Supabase save product error:', prodErr.message || prodErr);
+        return {
+          success: false,
+          error: prodErr.message || 'Error saving product to database.'
+        };
+      }
+
+      if (strippedCols.length > 0 && (strippedCols.includes('pata_size') || strippedCols.includes('default_unit'))) {
+        // Keep warning non-fatal: product was saved in Supabase and unit settings are cached locally
+        console.info(`Saved product without missing DB columns (${strippedCols.join(', ')}); cached locally.`);
       }
 
       // Warehouse stock sync
@@ -607,6 +720,9 @@ export const BackendService = {
         }
       }
     }
+
+    // Cache Box/Pata/Pcs settings locally only after DB save succeeded (or in offline demo mode)
+    saveLocalProductUnits(prodId, pataSize, defaultUnit);
 
     // Update in-memory demoStore
     if (!demoStore.products) demoStore.products = [];
@@ -1203,6 +1319,8 @@ export const BackendService = {
         mrp: parseFloat(p.MRP_Price) || 0,
         costPrice: parseFloat(p.Unit_Price) || 0,
         upc: parseInt(p.UPC) || 1,
+        pataSize: Math.max(1, Math.min(Math.max(1, parseInt(p.UPC) || 1), parseInt(p.Pata_Size || p.pata_size, 10) || ((parseInt(p.UPC) || 1) >= 10 ? 10 : (parseInt(p.UPC) || 1)))),
+        defaultUnit: (p.Default_Unit === 'box' || p.Default_Unit === 'pcs' || p.default_unit === 'box' || p.default_unit === 'pcs') ? (p.Default_Unit || p.default_unit) : 'pata',
         barcode: p.Barcode || '',
         stock: parseFloat(p.Stock) || 0,
         defaultWarehouse: p.Warehouse_ID || 'W001'
@@ -1248,6 +1366,8 @@ export const BackendService = {
           warehouseName: whMap[rowWh] || rowWh,
           stock: 0,
           upc: prodInfo.upc,
+          pataSize: prodInfo.pataSize || (prodInfo.upc >= 10 ? 10 : prodInfo.upc),
+          defaultUnit: prodInfo.defaultUnit || 'pata',
           barcode: prodInfo.barcode || '',
           expiry: info ? (info.expiry || 'N/A') : 'N/A'
         };
@@ -1290,6 +1410,8 @@ export const BackendService = {
             warehouseName: whMap[wsWh] || wsWh,
             stock: wsQty,
             upc: prodInfo.upc,
+            pataSize: prodInfo.pataSize || (prodInfo.upc >= 10 ? 10 : prodInfo.upc),
+            defaultUnit: prodInfo.defaultUnit || 'pata',
             barcode: prodInfo.barcode || '',
             expiry: info ? (info.expiry || 'N/A') : 'N/A'
           };
@@ -1321,6 +1443,8 @@ export const BackendService = {
           warehouseName: whMap[targetWh] || targetWh,
           stock: pStock,
           upc: prodInfo.upc,
+          pataSize: prodInfo.pataSize || (prodInfo.upc >= 10 ? 10 : prodInfo.upc),
+          defaultUnit: prodInfo.defaultUnit || 'pata',
           barcode: prodInfo.barcode || '',
           expiry: p.Expiry_Date || 'N/A'
         };
@@ -4371,8 +4495,12 @@ export const BackendService = {
     if (table === 'products') {
       for (const row of normalizedRows) {
         try {
-          await this.saveProduct(row);
-          insertedCount++;
+          const saveRes = await this.saveProduct(row);
+          if (saveRes && saveRes.success === false) {
+            errors.push(saveRes.error || 'Failed to save product');
+          } else {
+            insertedCount++;
+          }
         } catch (e) {
           errors.push(e.message);
         }

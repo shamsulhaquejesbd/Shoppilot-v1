@@ -1751,6 +1751,34 @@ window.applyRolePermissions = function() {
     });
 };
 
+window.setProdDefaultUnit = function(mode) {
+    const clean = (mode === 'box' || mode === 'pcs') ? mode : 'pata';
+    const input = document.getElementById('p_default_unit');
+    if (input) input.value = clean;
+    document.querySelectorAll('#productModal .prod-unit-pill').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-unit') === clean);
+    });
+    if (window.updateProdPackPreview) window.updateProdPackPreview();
+};
+
+window.updateProdPackPreview = function() {
+    const el = document.getElementById('prod_pack_preview');
+    if (!el) return;
+    const box = Math.max(1, parseInt(document.getElementById('p_upc')?.value, 10) || 1);
+    const rawPata = Math.max(1, parseInt(document.getElementById('p_pata_size')?.value, 10) || 1);
+    const pata = Math.min(box, rawPata);
+    const unitRaw = String(document.getElementById('p_default_unit')?.value || 'pata').toLowerCase();
+    const unitLabel = unitRaw === 'box' ? 'Box' : (unitRaw === 'pcs' ? 'Pcs' : 'Pata');
+    let summary = `Default: ${unitLabel} · 1 Box = ${box} pcs`;
+    if (box > 1 && pata > 1 && pata < box) {
+        const patasPerBox = box % pata === 0 ? String(box / pata) : (box / pata).toFixed(1);
+        summary = `Default: ${unitLabel} · 1 Box = ${patasPerBox} Pata = ${box} pcs (1 Pata = ${pata} pcs)`;
+    } else if (rawPata > box) {
+        summary = `Default: ${unitLabel} · 1 Box = ${box} pcs (Pata capped to ${box} pcs on save)`;
+    }
+    el.textContent = summary;
+};
+
 window.openProductModal = function() {
     if (window.isViewerRole()) {
         return showAlertModal("Permission Denied", "Your account role is Viewer. Viewers cannot create new products.");
@@ -1790,6 +1818,10 @@ window.openProductModal = function() {
 
     const pUpcEl = document.getElementById('p_upc');
     if (pUpcEl) pUpcEl.value = '1';
+    const pPataEl = document.getElementById('p_pata_size');
+    if (pPataEl) pPataEl.value = '1';
+    if (window.setProdDefaultUnit) window.setProdDefaultUnit('pata');
+    if (window.updateProdPackPreview) window.updateProdPackPreview();
     const pUnitEl = document.getElementById('p_unit_price');
     if (pUnitEl) pUnitEl.value = '0';
     const pSaleEl = document.getElementById('p_sale_price');
@@ -1853,7 +1885,15 @@ window.editProduct = function(id) {
     setVal('p_barcode', p.Barcode || p.barcode || '');
     setVal('p_category', p.Category_ID || p.category_id || '');
     setVal('p_brand', p.Brand_ID || p.brand_id || '');
-    setVal('p_upc', p.UPC || p.upc || '1');
+    const upcRaw = Math.max(1, parseInt(p.UPC || p.upc || '1', 10) || 1);
+    const pataRaw = parseInt(p.Pata_Size !== undefined ? p.Pata_Size : p.pata_size, 10);
+    const pataVal = (Number.isFinite(pataRaw) && pataRaw >= 1) ? Math.min(upcRaw, pataRaw) : (upcRaw >= 10 ? 10 : upcRaw);
+    const unitRaw = String(p.Default_Unit || p.default_unit || 'pata').toLowerCase();
+    const defaultUnit = (unitRaw === 'box' || unitRaw === 'pcs') ? unitRaw : 'pata';
+    setVal('p_upc', upcRaw);
+    setVal('p_pata_size', pataVal);
+    if (window.setProdDefaultUnit) window.setProdDefaultUnit(defaultUnit);
+    if (window.updateProdPackPreview) window.updateProdPackPreview();
     setVal('p_stock', p.Stock !== undefined ? p.Stock : p.stock || 0);
     const pStockEl = document.getElementById('p_stock');
     if (pStockEl) pStockEl.disabled = true;
@@ -1923,7 +1963,11 @@ window.handleProductSubmit = function() {
     const expiryVal = document.getElementById('p_expiry')?.value?.trim() || null;
     const stockVal = parseFloat(document.getElementById('p_stock')?.value) || 0;
     const barcodeVal = document.getElementById('p_barcode')?.value?.trim() || '';
-    const upcVal = document.getElementById('p_upc')?.value?.trim() || '1';
+    const upcNum = Math.max(1, parseInt(document.getElementById('p_upc')?.value, 10) || 1);
+    const upcVal = String(upcNum);
+    const pataNum = Math.max(1, Math.min(upcNum, parseInt(document.getElementById('p_pata_size')?.value, 10) || 1));
+    const unitRaw = String(document.getElementById('p_default_unit')?.value || 'pata').toLowerCase();
+    const defaultUnit = (unitRaw === 'box' || unitRaw === 'pcs') ? unitRaw : 'pata';
     const unitPrice = parseFloat(document.getElementById('p_unit_price')?.value) || 0;
     const salePrice = parseFloat(document.getElementById('p_sale_price')?.value) || 0;
     const mrpPrice = parseFloat(document.getElementById('p_mrp_price')?.value) || 0;
@@ -1936,6 +1980,10 @@ window.handleProductSubmit = function() {
         Category_ID: catVal ? catVal : null,
         Brand_ID: brandVal ? brandVal : null,
         UPC: upcVal,
+        Pata_Size: pataNum,
+        pata_size: pataNum,
+        Default_Unit: defaultUnit,
+        default_unit: defaultUnit,
         Stock: stockVal,
         Warehouse_ID: whVal,
         Unit_Price: unitPrice,
@@ -1962,7 +2010,8 @@ window.handleProductSubmit = function() {
             }
             closeModal('productModal');
             loadProductsData();
-            showAlertModal("Success", editId ? "Product updated successfully!" : "Product created successfully!");
+            const successMsg = editId ? "Product updated successfully!" : "Product created successfully!";
+            showAlertModal("Success", res && res.warning ? `${successMsg}<br><small style="color:#64748b;">${escapeHtml(res.warning)}</small>` : successMsg);
         })
         .withFailureHandler(err => {
             if (btnSave) {
@@ -3226,19 +3275,86 @@ window.filterQuickProducts = function(val) {
     }
 };
 
-window.addQuickCartItem = function(id, name, batchNo, price, upc, stock) {
+function getCartItemPataSize(item, upc) {
+    const raw = parseInt(item && item.pataSize, 10);
+    if (Number.isFinite(raw) && raw >= 1) return raw;
+    return upc >= 10 ? 10 : upc;
+}
+
+function getCartUnitLabels() {
+    const bn = typeof window.getAppLanguage === 'function' && window.getAppLanguage() === 'bn';
+    return bn
+        ? { box: 'বক্স', pata: 'পাতা', pcs: 'পিস', perBox: 'প্রতি বক্স', perPata: 'প্রতি পাতা', perPcs: 'প্রতি পিস', free: 'ফ্রি' }
+        : { box: 'Box', pata: 'Pata', pcs: 'Pcs', perBox: 'Per Box', perPata: 'Per Pata', perPcs: 'Per Pcs', free: 'Free' };
+}
+
+function formatCartUnitRate(val) {
+    const num = parseFloat(val) || 0;
+    if (Math.abs(num - Math.round(num)) < 0.005) return formatBD(Math.round(num));
+    return formatBD(Number(num.toFixed(2)));
+}
+
+function getActiveUnitQty(item, isPurchase = false) {
+    const mode = item.unitMode || 'pata';
+    if (mode === 'pata') return parseInt(item.pataQty) || 0;
+    if (mode === 'pcs') return parseInt(isPurchase ? item.loosePcs : item.pcsQty) || 0;
+    return parseInt(item.ctnQty) || 0;
+}
+
+function setActiveUnitQty(item, qty, isPurchase = false) {
+    const clean = Math.max(0, parseInt(qty) || 0);
+    const mode = item.unitMode || 'pata';
+    item.ctnQty = 0;
+    item.pataQty = 0;
+    if (isPurchase) item.loosePcs = 0;
+    else item.pcsQty = 0;
+
+    if (mode === 'pata') item.pataQty = clean;
+    else if (mode === 'pcs') {
+        if (isPurchase) item.loosePcs = clean;
+        else item.pcsQty = clean;
+    } else {
+        item.ctnQty = clean;
+    }
+}
+
+function computeCartPaidPcs(item, upc, isPurchase = false) {
+    const pataSize = getCartItemPataSize(item, upc);
+    const ctnQty = parseInt(item.ctnQty) || 0;
+    const pataQty = parseInt(item.pataQty) || 0;
+    const pcsQty = parseInt(isPurchase ? item.loosePcs : item.pcsQty) || 0;
+    return (ctnQty * upc) + (pataQty * pataSize) + pcsQty;
+}
+
+window.addQuickCartItem = function(id, name, batchNo, price, upc, stock, pataSizeOverride, defaultUnitOverride) {
+    const cleanUpc = Math.max(1, parseInt(upc) || 1);
+    const meta = (quickProducts || []).find(p => (p.id || p.Product_ID) === id)
+        || (allProducts || []).find(p => (p.Product_ID || p.product_id || p.id) === id)
+        || (productMap && productMap[id])
+        || null;
+    const rawPata = pataSizeOverride !== undefined
+        ? pataSizeOverride
+        : (meta ? (meta.pataSize !== undefined ? meta.pataSize : (meta.Pata_Size !== undefined ? meta.Pata_Size : meta.pata_size)) : undefined);
+    const resolvedPata = Math.max(1, Math.min(cleanUpc, parseInt(rawPata, 10) || (cleanUpc >= 10 ? 10 : cleanUpc)));
+    const rawUnit = String(defaultUnitOverride || 'pata').toLowerCase();
+    const resolvedUnit = (rawUnit === 'box' || rawUnit === 'pcs') ? rawUnit : 'pata';
+
     const existing = quickCart.find(i => i.id === id && i.batchNo === batchNo);
     if (existing) {
-        existing.ctnQty = (parseInt(existing.ctnQty) || 0) + 1;
+        const curQty = getActiveUnitQty(existing, false);
+        setActiveUnitQty(existing, curQty + 1, false);
     } else {
         quickCart.push({
             id,
             name,
             batchNo: batchNo || 'BT-20260830-001',
             price: parseFloat(price) || 0,
-            upc: parseInt(upc) || 1,
-            ctnQty: 1,
-            pcsQty: 0,
+            upc: cleanUpc,
+            pataSize: resolvedPata,
+            unitMode: resolvedUnit,
+            ctnQty: resolvedUnit === 'box' ? 1 : 0,
+            pataQty: resolvedUnit === 'pata' ? 1 : 0,
+            pcsQty: resolvedUnit === 'pcs' ? 1 : 0,
             freeQty: 0,
             stock: stock || 100
         });
@@ -3247,6 +3363,50 @@ window.addQuickCartItem = function(id, name, batchNo, price, upc, stock) {
     if (results) results.style.display = 'none';
     const sInput = document.getElementById('qs_prod_search');
     if (sInput) sInput.value = '';
+    renderQuickCart();
+};
+
+window.setQsUnitMode = function(idx, mode) {
+    const item = quickCart[idx];
+    if (!item || (mode !== 'box' && mode !== 'pata' && mode !== 'pcs')) return;
+    if (item.unitMode === mode) return;
+    const currentQty = Math.max(1, getActiveUnitQty(item, false));
+    item.unitMode = mode;
+    setActiveUnitQty(item, currentQty, false);
+    renderQuickCart();
+};
+
+window.stepQsUnitQty = function(idx, delta) {
+    const item = quickCart[idx];
+    if (!item) return;
+    const cur = getActiveUnitQty(item, false);
+    setActiveUnitQty(item, Math.max(0, cur + delta), false);
+    renderQuickCart();
+};
+
+window.updateQsUnitQty = function(idx, val, isTyping = false) {
+    const item = quickCart[idx];
+    if (!item) return;
+    setActiveUnitQty(item, Math.max(0, parseInt(val) || 0), false);
+    if (isTyping) {
+        const upc = Math.max(1, parseInt(item.upc) || 1);
+        const paidPcs = computeCartPaidPcs(item, upc, false);
+        const lineTotal = Math.round(paidPcs * (parseFloat(item.price) || 0));
+        const pcsBadge = document.getElementById(`qs_pcs_badge_${idx}`);
+        if (pcsBadge) pcsBadge.textContent = `= ${paidPcs} pcs`;
+        const totEl = document.getElementById(`qs_line_total_${idx}`);
+        if (totEl) totEl.textContent = `৳ ${formatBD(lineTotal)}`;
+        calculateQuickTotal();
+    } else {
+        renderQuickCart();
+    }
+};
+
+window.updateQsPataSize = function(idx, val) {
+    const item = quickCart[idx];
+    if (!item) return;
+    const upc = Math.max(1, parseInt(item.upc) || 1);
+    item.pataSize = Math.max(1, Math.min(upc, parseInt(val) || 1));
     renderQuickCart();
 };
 
@@ -3311,14 +3471,20 @@ window.renderQuickCart = function() {
         return;
     }
 
+    const labels = getCartUnitLabels();
+
     container.innerHTML = quickCart.map((item, idx) => {
         const upc = Math.max(1, parseInt(item.upc) || 1);
-        const ctnQty = parseInt(item.ctnQty) || 0;
-        const pcsQty = parseInt(item.pcsQty) || 0;
+        const pataSize = getCartItemPataSize(item, upc);
+        const mode = item.unitMode || 'pata';
+        const activeQty = getActiveUnitQty(item, false);
         const freeQty = parseInt(item.freeQty) || 0;
-        const paidPcs = (ctnQty * upc) + pcsQty;
+        const paidPcs = computeCartPaidPcs(item, upc, false);
         const price = parseFloat(item.price) || 0;
         const itemTotal = Math.round(paidPcs * price);
+
+        const unitRate = mode === 'box' ? price * upc : (mode === 'pata' ? price * pataSize : price);
+        const perUnitLabel = mode === 'box' ? labels.perBox : (mode === 'pata' ? labels.perPata : labels.perPcs);
 
         return `
         <div class="qs-item-card">
@@ -3334,34 +3500,26 @@ window.renderQuickCart = function() {
                     <span style="color:#cbd5e1;">|</span>
                     <span>৳${price.toFixed(2)}</span>
                     <strong style="color: #2563eb;">(1 CTN = ${upc})</strong>
-                    <span class="qs-pcs-badge">= ${paidPcs} pcs</span>
+                    <span class="qs-pcs-badge" id="qs_pcs_badge_${idx}">= ${paidPcs} pcs</span>
                 </div>
-                <div class="qs-card-price-total">৳ ${itemTotal}</div>
+                <div class="qs-card-price-total" id="qs_line_total_${idx}">৳ ${formatBD(itemTotal)}</div>
             </div>
-            <div class="qs-steppers-row">
-                <div class="qs-stepper-group">
-                    <span class="qs-stepper-label" style="color:#2563eb;">CTN:</span>
-                    <div class="qs-stepper-box">
-                        <button type="button" class="qs-btn-sub" onclick="stepQsCtn(${idx}, -1)" aria-label="Decrease Carton">−</button>
-                        <input type="number" class="qs-step-input" value="${ctnQty}" min="0" inputmode="numeric" pattern="[0-9]*" oninput="updateQsCtnQty(${idx}, this.value, true)" onchange="renderQuickCart()">
-                        <button type="button" class="qs-btn-add" onclick="stepQsCtn(${idx}, 1)" aria-label="Increase Carton">+</button>
-                    </div>
+
+            <!-- Screenshot-Style Box / Pata / Pcs Unit Selector & Stepper Row -->
+            <div class="unit-pill-stepper-row">
+                <div class="unit-pill-group" role="tablist" aria-label="Unit type">
+                    <button type="button" class="unit-pill-btn ${mode === 'box' ? 'active' : ''}" onclick="setQsUnitMode(${idx}, 'box')">${labels.box}</button>
+                    <button type="button" class="unit-pill-btn ${mode === 'pata' ? 'active' : ''}" onclick="setQsUnitMode(${idx}, 'pata')">${labels.pata}</button>
+                    <button type="button" class="unit-pill-btn ${mode === 'pcs' ? 'active' : ''}" onclick="setQsUnitMode(${idx}, 'pcs')">${labels.pcs}</button>
                 </div>
-                <div class="qs-stepper-group">
-                    <span class="qs-stepper-label" style="color:#64748b;">PCS:</span>
-                    <div class="qs-stepper-box">
-                        <button type="button" class="qs-btn-sub" onclick="stepQsPcs(${idx}, -1)" aria-label="Decrease Pieces">−</button>
-                        <input type="number" class="qs-step-input" value="${pcsQty}" min="0" inputmode="numeric" pattern="[0-9]*" oninput="updateQsPcsQty(${idx}, this.value, true)" onchange="renderQuickCart()">
-                        <button type="button" class="qs-btn-add" onclick="stepQsPcs(${idx}, 1)" aria-label="Increase Pieces">+</button>
-                    </div>
+                <div class="unit-price-meta">
+                    <div class="unit-price-value">৳${formatCartUnitRate(unitRate)}</div>
+                    <div class="unit-price-label">${perUnitLabel}</div>
                 </div>
-                <div class="qs-stepper-group">
-                    <span class="qs-stepper-label" style="color:#15803d;">FREE:</span>
-                    <div class="qs-stepper-box">
-                        <button type="button" class="qs-btn-sub" onclick="stepQsFree(${idx}, -1)" aria-label="Decrease Free Pieces">−</button>
-                        <input type="number" class="qs-step-input" value="${freeQty}" min="0" inputmode="numeric" pattern="[0-9]*" oninput="updateQsFreeQty(${idx}, this.value, true)" onchange="renderQuickCart()">
-                        <button type="button" class="qs-btn-add" onclick="stepQsFree(${idx}, 1)" aria-label="Increase Free Pieces">+</button>
-                    </div>
+                <div class="unit-circle-stepper">
+                    <button type="button" class="unit-circle-btn minus" onclick="stepQsUnitQty(${idx}, -1)" aria-label="Decrease Quantity">−</button>
+                    <input type="number" class="unit-circle-input" value="${activeQty}" min="0" inputmode="numeric" pattern="[0-9]*" oninput="updateQsUnitQty(${idx}, this.value, true)" onchange="renderQuickCart()">
+                    <button type="button" class="unit-circle-btn plus" onclick="stepQsUnitQty(${idx}, 1)" aria-label="Increase Quantity">+</button>
                 </div>
             </div>
         </div>`;
@@ -3374,7 +3532,7 @@ window.calculateQuickTotal = function() {
     let sub = 0;
     quickCart.forEach(item => {
         const upc = Math.max(1, parseInt(item.upc) || 1);
-        const paidPcs = ((parseInt(item.ctnQty) || 0) * upc) + (parseInt(item.pcsQty) || 0);
+        const paidPcs = computeCartPaidPcs(item, upc, false);
         sub += Math.round(paidPcs * (parseFloat(item.price) || 0));
     });
 
@@ -3422,7 +3580,7 @@ window.qsFullPaid = function() {
     let sub = 0;
     quickCart.forEach(item => {
         const upc = Math.max(1, parseInt(item.upc) || 1);
-        const paidPcs = ((parseInt(item.ctnQty) || 0) * upc) + (parseInt(item.pcsQty) || 0);
+        const paidPcs = computeCartPaidPcs(item, upc, false);
         sub += Math.round(paidPcs * (parseFloat(item.price) || 0));
     });
     const disc = parseFloat(document.getElementById('qs_discount')?.value) || 0;
@@ -3467,10 +3625,8 @@ window.submitQuickSale = function() {
     let sub = 0;
     const itemsPayload = quickCart.map(item => {
         const upc = Math.max(1, parseInt(item.upc) || 1);
-        const ctnQty = parseInt(item.ctnQty) || 0;
-        const pcsQty = parseInt(item.pcsQty) || 0;
         const freeQty = parseInt(item.freeQty) || 0;
-        const paidPcs = (ctnQty * upc) + pcsQty;
+        const paidPcs = computeCartPaidPcs(item, upc, false);
         const totalDeductPcs = paidPcs + freeQty;
         const itemTotal = Math.round(paidPcs * (parseFloat(item.price) || 0));
         sub += itemTotal;
@@ -3762,30 +3918,39 @@ window.qp_selectProduct = function(productId) {
     // Check if already in cart
     const existing = qp_cart.find(item => item.id === actualId);
     if (existing) {
-        existing.ctnQty = (existing.ctnQty || 0) + 1;
+        const curQty = getActiveUnitQty(existing, true);
+        setActiveUnitQty(existing, curQty + 1, true);
         qp_syncItemTotal(qp_cart.indexOf(existing));
     } else {
         const expDate = new Date();
         expDate.setFullYear(expDate.getFullYear() + 1);
         const batchNo = `BT-${new Date().toISOString().slice(0,10).replace(/-/g,'')}-${Math.floor(1000 + Math.random()*9000)}`;
 
+        const rawPata = p.Pata_Size !== undefined ? p.Pata_Size : (p.pata_size !== undefined ? p.pata_size : p.pataSize);
+        const resolvedPata = Math.max(1, Math.min(packSize, parseInt(rawPata, 10) || (packSize >= 10 ? 10 : packSize)));
+        const resolvedUnit = 'pata';
+        const initialPaidPcs = resolvedPata;
+
         qp_cart.push({
             id: actualId,
             name: actualName,
             barcode: p.Barcode || p.barcode || '',
             packSize: packSize,
+            pataSize: resolvedPata,
+            unitMode: resolvedUnit,
             batch: batchNo,
             expiry: (p.Expiry_Date || p.expiry_date ? String(p.Expiry_Date || p.expiry_date).split('T')[0] : expDate.toISOString().split('T')[0]),
-            ctnQty: 1,
-            loosePcs: 0,
+            ctnQty: resolvedUnit === 'box' ? 1 : 0,
+            pataQty: resolvedUnit === 'pata' ? 1 : 0,
+            loosePcs: resolvedUnit === 'pcs' ? 1 : 0,
             freeQty: 0,
-            paidQty: packSize,
-            inboundStk: packSize,
+            paidQty: initialPaidPcs,
+            inboundStk: initialPaidPcs,
             unitCost: uCost,
             ctnCost: cCost,
             salePrice: sPrice,
             mrpPrice: mPrice,
-            total: Math.round(packSize * uCost)
+            total: Math.round(initialPaidPcs * uCost)
         });
     }
 
@@ -3794,6 +3959,51 @@ window.qp_selectProduct = function(productId) {
     const dd = document.getElementById('qp_results');
     if (dd) dd.style.display = 'none';
 
+    qp_renderCart();
+};
+
+window.setQpUnitMode = function(idx, mode) {
+    const item = qp_cart[idx];
+    if (!item || (mode !== 'box' && mode !== 'pata' && mode !== 'pcs')) return;
+    if (item.unitMode === mode) return;
+    const currentQty = Math.max(1, getActiveUnitQty(item, true));
+    item.unitMode = mode;
+    setActiveUnitQty(item, currentQty, true);
+    qp_syncItemTotal(idx);
+    qp_renderCart();
+};
+
+window.stepQpUnitQty = function(idx, delta) {
+    const item = qp_cart[idx];
+    if (!item) return;
+    const cur = getActiveUnitQty(item, true);
+    setActiveUnitQty(item, Math.max(0, cur + delta), true);
+    qp_syncItemTotal(idx);
+    qp_renderCart();
+};
+
+window.updateQpUnitQty = function(idx, val, isTyping = false) {
+    const item = qp_cart[idx];
+    if (!item) return;
+    setActiveUnitQty(item, Math.max(0, parseInt(val) || 0), true);
+    qp_syncItemTotal(idx);
+    if (isTyping) {
+        const pcsBadge = document.getElementById(`qp_pcs_badge_${idx}`);
+        if (pcsBadge) pcsBadge.textContent = `= ${item.inboundStk} pcs`;
+        const totEl = document.getElementById(`qp_line_total_${idx}`);
+        if (totEl) totEl.textContent = `৳ ${formatBD(item.total)}`;
+        qp_calculateTotals();
+    } else {
+        qp_renderCart();
+    }
+};
+
+window.updateQpPataSize = function(idx, val) {
+    const item = qp_cart[idx];
+    if (!item) return;
+    const upc = Math.max(1, parseInt(item.packSize) || 1);
+    item.pataSize = Math.max(1, Math.min(upc, parseInt(val) || 1));
+    qp_syncItemTotal(idx);
     qp_renderCart();
 };
 
@@ -3849,6 +4059,16 @@ window.qp_updateCost = function(idx, val) {
     if (!qp_cart[idx]) return;
     qp_cart[idx].unitCost = Math.max(0, parseFloat(val) || 0);
     qp_syncItemTotal(idx);
+    const totEl = document.getElementById(`qp_line_total_${idx}`);
+    if (totEl) totEl.textContent = `৳ ${formatBD(qp_cart[idx].total)}`;
+    const rateEl = document.getElementById(`qp_unit_rate_${idx}`);
+    if (rateEl) {
+        const upc = Math.max(1, parseInt(qp_cart[idx].packSize) || 1);
+        const pataSize = getCartItemPataSize(qp_cart[idx], upc);
+        const mode = qp_cart[idx].unitMode || 'pata';
+        const rate = mode === 'box' ? qp_cart[idx].unitCost * upc : (mode === 'pata' ? qp_cart[idx].unitCost * pataSize : qp_cart[idx].unitCost);
+        rateEl.textContent = `৳${formatCartUnitRate(rate)}`;
+    }
     qp_calculateTotals();
 };
 
@@ -3866,7 +4086,7 @@ function qp_syncItemTotal(idx) {
     const item = qp_cart[idx];
     if (!item) return;
     const upc = Math.max(1, parseInt(item.packSize) || 1);
-    item.paidQty = ((parseInt(item.ctnQty) || 0) * upc) + (parseInt(item.loosePcs) || 0);
+    item.paidQty = computeCartPaidPcs(item, upc, true);
     item.inboundStk = item.paidQty + (parseInt(item.freeQty) || 0);
     item.total = Math.round(item.paidQty * (parseFloat(item.unitCost) || 0));
 }
@@ -3896,14 +4116,20 @@ window.qp_renderCart = function() {
         return;
     }
 
+    const labels = getCartUnitLabels();
+
     container.innerHTML = qp_cart.map((item, idx) => {
         const upc = Math.max(1, parseInt(item.packSize) || 1);
-        const ctnQty = parseInt(item.ctnQty) || 0;
-        const loosePcs = parseInt(item.loosePcs) || 0;
+        const pataSize = getCartItemPataSize(item, upc);
+        const mode = item.unitMode || 'pata';
+        const activeQty = getActiveUnitQty(item, true);
         const freeQty = parseInt(item.freeQty) || 0;
-        const paidPcs = (ctnQty * upc) + loosePcs;
+        const paidPcs = computeCartPaidPcs(item, upc, true);
         const unitCost = parseFloat(item.unitCost) || 0;
         const lineTotal = Math.round(paidPcs * unitCost);
+
+        const unitRate = mode === 'box' ? unitCost * upc : (mode === 'pata' ? unitCost * pataSize : unitCost);
+        const perUnitLabel = mode === 'box' ? labels.perBox : (mode === 'pata' ? labels.perPata : labels.perPcs);
 
         return `
         <div class="qs-item-card" style="border-left: 4px solid #10b981;">
@@ -3923,9 +4149,9 @@ window.qp_renderCart = function() {
                     <span style="color:#059669; font-weight:700;">1 CTN = ${upc} pcs</span>
                     <span style="color:#cbd5e1;">|</span>
                     <span>Cost: ৳<input type="number" step="0.01" value="${unitCost.toFixed(2)}" oninput="qp_updateCost(${idx}, this.value)" style="width:65px; height:22px; padding:1px 4px; font-size:0.78rem; border:1px solid #cbd5e1; border-radius:4px; font-weight:700; color:#0f172a;"></span>
-                    <span class="qs-pcs-badge" style="background:#ecfdf5; color:#065f46; border:1px solid #a7f3d0;">= ${paidPcs + freeQty} pcs</span>
+                    <span class="qs-pcs-badge" id="qp_pcs_badge_${idx}" style="background:#ecfdf5; color:#065f46; border:1px solid #a7f3d0;">= ${paidPcs + freeQty} pcs</span>
                 </div>
-                <div class="qs-card-price-total" style="color: #059669;">৳ ${formatBD(lineTotal)}</div>
+                <div class="qs-card-price-total" id="qp_line_total_${idx}" style="color: #059669;">৳ ${formatBD(lineTotal)}</div>
             </div>
 
             <!-- Batch & Expiry Inputs -->
@@ -3940,31 +4166,21 @@ window.qp_renderCart = function() {
                 </div>
             </div>
 
-            <!-- Steppers Row -->
-            <div class="qs-steppers-row">
-                <div class="qs-stepper-group">
-                    <span class="qs-stepper-label" style="color:#059669;">CTN:</span>
-                    <div class="qs-stepper-box">
-                        <button type="button" class="qs-btn-sub" onclick="stepQpCtn(${idx}, -1)">-</button>
-                        <input type="number" class="qs-step-input" value="${ctnQty}" min="0" oninput="updateQpCtnQty(${idx}, this.value, true)" onchange="qp_renderCart()">
-                        <button type="button" class="qs-btn-add" onclick="stepQpCtn(${idx}, 1)">+</button>
-                    </div>
+            <!-- Screenshot-Style Box / Pata / Pcs Unit Selector & Stepper Row -->
+            <div class="unit-pill-stepper-row">
+                <div class="unit-pill-group" role="tablist" aria-label="Unit type">
+                    <button type="button" class="unit-pill-btn ${mode === 'box' ? 'active' : ''}" onclick="setQpUnitMode(${idx}, 'box')">${labels.box}</button>
+                    <button type="button" class="unit-pill-btn ${mode === 'pata' ? 'active' : ''}" onclick="setQpUnitMode(${idx}, 'pata')">${labels.pata}</button>
+                    <button type="button" class="unit-pill-btn ${mode === 'pcs' ? 'active' : ''}" onclick="setQpUnitMode(${idx}, 'pcs')">${labels.pcs}</button>
                 </div>
-                <div class="qs-stepper-group">
-                    <span class="qs-stepper-label" style="color:#64748b;">PCS:</span>
-                    <div class="qs-stepper-box">
-                        <button type="button" class="qs-btn-sub" onclick="stepQpLoose(${idx}, -1)">-</button>
-                        <input type="number" class="qs-step-input" value="${loosePcs}" min="0" oninput="updateQpLooseQty(${idx}, this.value, true)" onchange="qp_renderCart()">
-                        <button type="button" class="qs-btn-add" onclick="stepQpLoose(${idx}, 1)">+</button>
-                    </div>
+                <div class="unit-price-meta">
+                    <div class="unit-price-value" id="qp_unit_rate_${idx}">৳${formatCartUnitRate(unitRate)}</div>
+                    <div class="unit-price-label">${perUnitLabel}</div>
                 </div>
-                <div class="qs-stepper-group">
-                    <span class="qs-stepper-label" style="color:#15803d;">FREE:</span>
-                    <div class="qs-stepper-box">
-                        <button type="button" class="qs-btn-sub" onclick="stepQpFree(${idx}, -1)">-</button>
-                        <input type="number" class="qs-step-input" value="${freeQty}" min="0" oninput="updateQpFreeQty(${idx}, this.value, true)" onchange="qp_renderCart()">
-                        <button type="button" class="qs-btn-add" onclick="stepQpFree(${idx}, 1)">+</button>
-                    </div>
+                <div class="unit-circle-stepper">
+                    <button type="button" class="unit-circle-btn minus" onclick="stepQpUnitQty(${idx}, -1)" aria-label="Decrease Quantity">−</button>
+                    <input type="number" class="unit-circle-input" value="${activeQty}" min="0" inputmode="numeric" pattern="[0-9]*" oninput="updateQpUnitQty(${idx}, this.value, true)" onchange="qp_renderCart()">
+                    <button type="button" class="unit-circle-btn plus" onclick="stepQpUnitQty(${idx}, 1)" aria-label="Increase Quantity">+</button>
                 </div>
             </div>
         </div>`;
@@ -3975,20 +4191,26 @@ window.qp_renderCart = function() {
 
 window.qp_calculateTotals = function() {
     let totalCtn = 0;
+    let totalPata = 0;
     let totalPcs = 0;
     let grandTotal = 0;
 
     qp_cart.forEach(item => {
         const upc = Math.max(1, parseInt(item.packSize) || 1);
-        const paidPcs = ((parseInt(item.ctnQty) || 0) * upc) + (parseInt(item.loosePcs) || 0);
+        const paidPcs = computeCartPaidPcs(item, upc, true);
         const freePcs = parseInt(item.freeQty) || 0;
         totalCtn += (parseInt(item.ctnQty) || 0);
+        totalPata += (parseInt(item.pataQty) || 0);
         totalPcs += (paidPcs + freePcs);
         grandTotal += Math.round(paidPcs * (parseFloat(item.unitCost) || 0));
     });
 
     const ctnSummaryEl = document.getElementById('qp_summary_ctn');
-    if (ctnSummaryEl) ctnSummaryEl.value = `${formatBD(totalCtn)} CTN`;
+    if (ctnSummaryEl) {
+        ctnSummaryEl.value = totalPata > 0
+            ? `${formatBD(totalCtn)} CTN / ${formatBD(totalPata)} Pata`
+            : `${formatBD(totalCtn)} CTN`;
+    }
     const pcsSummaryEl = document.getElementById('qp_summary_pcs');
     if (pcsSummaryEl) pcsSummaryEl.value = `${formatBD(totalPcs)} pcs`;
 
@@ -4005,7 +4227,7 @@ window.qp_fullPaid = function() {
     let grandTotal = 0;
     qp_cart.forEach(item => {
         const upc = Math.max(1, parseInt(item.packSize) || 1);
-        const paidPcs = ((parseInt(item.ctnQty) || 0) * upc) + (parseInt(item.loosePcs) || 0);
+        const paidPcs = computeCartPaidPcs(item, upc, true);
         grandTotal += Math.round(paidPcs * (parseFloat(item.unitCost) || 0));
     });
     const paidInp = document.getElementById('qp_paid_amount');

@@ -79,7 +79,9 @@ CREATE TABLE IF NOT EXISTS products (
     product_name VARCHAR(255) NOT NULL,
     category_id VARCHAR(50) REFERENCES categories(category_id) ON DELETE SET NULL,
     brand_id VARCHAR(50) REFERENCES brands(brand_id) ON DELETE SET NULL,
-    upc VARCHAR(100) DEFAULT '1', -- Units per Carton (Pack Size)
+    upc VARCHAR(100) DEFAULT '1', -- Units per Carton / Box (Pack Size)
+    pata_size INTEGER DEFAULT 1, -- Units per Pata (strip)
+    default_unit VARCHAR(20) DEFAULT 'pata', -- Default unit mode: 'box' | 'pata' | 'pcs'
     barcode VARCHAR(100), -- EAN/UPC/Custom Barcode
     stock NUMERIC(14,3) DEFAULT 0,
     reorder_level NUMERIC(14,3) DEFAULT 10,
@@ -93,6 +95,8 @@ CREATE TABLE IF NOT EXISTS products (
 
 -- Migration for existing products table:
 ALTER TABLE IF EXISTS products ADD COLUMN IF NOT EXISTS barcode VARCHAR(100);
+ALTER TABLE IF EXISTS products ADD COLUMN IF NOT EXISTS pata_size INTEGER DEFAULT 1;
+ALTER TABLE IF EXISTS products ADD COLUMN IF NOT EXISTS default_unit VARCHAR(20) DEFAULT 'pata';
 
 -- Warehouse Multi-Stock Levels
 CREATE TABLE IF NOT EXISTS warehouse_stock (
