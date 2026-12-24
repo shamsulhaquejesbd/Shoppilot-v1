@@ -45,6 +45,11 @@ function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
+function stripApostrophes(str) {
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/['\u2018\u2019\u02BC`]/g, '').replace(/\s{2,}/g, ' ').trim();
+}
+
 function formatPrice(val) {
     const num = parseFloat(val) || 0;
     if (typeof window.formatBD === 'function') return window.formatBD(num);
@@ -151,13 +156,13 @@ function isGenericToken(tok) {
 
 function scoreLocalMatch(prod, terms) {
     if (!terms.length) return 0;
-    const haystack = `${prod.name} ${prod.brand} ${prod.category} ${prod.barcode} ${prod.id}`.toLowerCase();
-    const nameLower = prod.name.toLowerCase();
+    const haystack = stripApostrophes(`${prod.name} ${prod.brand} ${prod.category} ${prod.barcode} ${prod.id}`).toLowerCase();
+    const nameLower = stripApostrophes(prod.name).toLowerCase();
     let score = 0;
     let hits = 0;
     let distinctiveHits = 0;
     for (const rawTerm of terms) {
-        const t = String(rawTerm || '').trim().toLowerCase();
+        const t = stripApostrophes(rawTerm).toLowerCase();
         if (t.length < 2) continue;
         const generic = isGenericToken(t);
         if (nameLower === t) {
@@ -593,7 +598,7 @@ function stopAutoScanLoop() {
     }
 }
 
-function scheduleNextAutoScan(delayMs = 2600) {
+function scheduleNextAutoScan(delayMs = 900) {
     stopAutoScanLoop();
     if (stripAutoScanPaused || !stripStream || stripIsScanning) return;
     const modal = document.getElementById('stripScannerModal');
@@ -609,13 +614,13 @@ async function runLiveAutoScanTick() {
     if (!modal || modal.style.display === 'none') return;
     const video = document.getElementById('stripLiveVideo');
     if (!video || !video.videoWidth || !video.videoHeight || video.style.display === 'none') {
-        scheduleNextAutoScan(1000);
+        scheduleNextAutoScan(500);
         return;
     }
 
-    const compressed = compressImageToJpeg(video, 1024, 0.8);
+    const compressed = compressImageToJpeg(video, 768, 0.72);
     if (!compressed || !compressed.base64) {
-        scheduleNextAutoScan(1800);
+        scheduleNextAutoScan(700);
         return;
     }
 
@@ -679,14 +684,14 @@ async function analyzeLiveFrame(dataUrl, base64, mimeType) {
         stripLiveErrorCount = 0;
 
         const meta = {
-            detectedText: data.detectedText || '',
-            detectedBengali: data.detectedBengali || '',
+            detectedText: stripApostrophes(data.detectedText || ''),
+            detectedBengali: stripApostrophes(data.detectedBengali || ''),
             batchNo: data.batchNo || '',
             mfgDate: data.mfgDate || '',
             expiryDate: data.expiryDate || '',
             mrpPrice: parseFloat(data.mrpPrice) || 0,
-            keywords: Array.isArray(data.keywords) ? data.keywords : [],
-            allText: data.allText || '',
+            keywords: Array.isArray(data.keywords) ? data.keywords.map(stripApostrophes).filter(Boolean) : [],
+            allText: '',
         };
         const matches = buildCombinedMatches(stripCatalogCache, data.matches || [], meta);
         const hasBatchLabel = Boolean(meta.batchNo || meta.expiryDate);
@@ -749,7 +754,7 @@ async function analyzeLiveFrame(dataUrl, base64, mimeType) {
         if (stripAbortController === myController) {
             stripIsScanning = false;
             if (!stripAutoScanPaused && stripStream) {
-                scheduleNextAutoScan(2600);
+                scheduleNextAutoScan(900);
             }
         }
     }
@@ -908,8 +913,8 @@ async function startLiveCamera() {
             }
         } catch (_) {}
 
-        // Start automatic live frame scanning after camera focuses briefly
-        scheduleNextAutoScan(1800);
+        // Start automatic live frame scanning promptly after camera opens
+        scheduleNextAutoScan(600);
     } catch (err) {
         if (loadingEl) loadingEl.style.display = 'none';
         if (fallbackEl) fallbackEl.style.display = 'flex';
@@ -986,18 +991,18 @@ async function analyzeCapturedImage(dataUrl, base64, mimeType) {
         capturedImg.style.display = 'block';
     }
 
-    // Refresh catalog before sending request
-    stripCatalogCache = await loadCatalogForTarget(stripTarget);
+    // Reuse preloaded catalog for fast scanning
+    if (!stripCatalogCache.length) {
+        stripCatalogCache = await loadCatalogForTarget(stripTarget);
+    }
     setSheetState('scanning');
 
     try {
-        // Send compact catalog summary (up to 400 items) for intelligent matching
+        // Send compact catalog summary (up to 400 items) for fast matching
         const catalogPayload = stripCatalogCache.slice(0, 400).map((p) => ({
             id: p.id,
             name: p.name,
             brand: p.brand,
-            category: p.category,
-            barcode: p.barcode,
         }));
 
         const resp = await fetch('/api/scan-product', {
@@ -1023,14 +1028,14 @@ async function analyzeCapturedImage(dataUrl, base64, mimeType) {
         }
 
         stripDetectedMeta = {
-            detectedText: data.detectedText || '',
-            detectedBengali: data.detectedBengali || '',
+            detectedText: stripApostrophes(data.detectedText || ''),
+            detectedBengali: stripApostrophes(data.detectedBengali || ''),
             batchNo: data.batchNo || '',
             mfgDate: data.mfgDate || '',
             expiryDate: data.expiryDate || '',
             mrpPrice: parseFloat(data.mrpPrice) || 0,
-            keywords: Array.isArray(data.keywords) ? data.keywords : [],
-            allText: data.allText || '',
+            keywords: Array.isArray(data.keywords) ? data.keywords.map(stripApostrophes).filter(Boolean) : [],
+            allText: '',
         };
         stripLastBox2d = Array.isArray(data.box2d) && data.box2d.length === 4 ? data.box2d : null;
 
@@ -1079,7 +1084,7 @@ function handleImageFile(file) {
     reader.onload = () => {
         const img = new Image();
         img.onload = () => {
-            const compressed = compressImageToJpeg(img, 1280, 0.86);
+            const compressed = compressImageToJpeg(img, 768, 0.72);
             if (!compressed || !compressed.base64) {
                 setSheetState('error', { message: 'Could not process the selected image.' });
                 return;
@@ -1206,7 +1211,7 @@ window.captureAndScanStrip = function() {
         if (inp) inp.click();
         return;
     }
-    const compressed = compressImageToJpeg(video, 1280, 0.86);
+    const compressed = compressImageToJpeg(video, 768, 0.72);
     if (!compressed || !compressed.base64) {
         setSheetState('error', { message: 'Could not capture frame. Please try again.' });
         return;

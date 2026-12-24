@@ -26,6 +26,10 @@ function sanitizeText(value: unknown, maxLen: number): string {
   return String(value).replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen);
 }
 
+function stripApostrophes(value: string): string {
+  return value.replace(/['\u2018\u2019\u02BC`]/g, '').replace(/\s{2,}/g, ' ').trim();
+}
+
 interface CatalogEntry {
   id: string;
   name: string;
@@ -180,21 +184,13 @@ async function startServer() {
       const validIds = new Set(catalog.map((c) => c.id));
 
       const catalogPromptSection = catalog.length
-        ? `\nStore Product Catalog (${catalog.length} items — id | name | brand | category | barcode):\n` +
-          catalog.map((c) => `${c.id} | ${c.name}${c.brand ? ` | ${c.brand}` : ''}${c.category ? ` | ${c.category}` : ''}${c.barcode ? ` | ${c.barcode}` : ''}`).join('\n')
-        : '\nNo store catalog was provided.';
+        ? `\nCatalog (id|name|brand):\n` +
+          catalog.map((c) => `${c.id}|${stripApostrophes(c.name)}${c.brand ? `|${stripApostrophes(c.brand)}` : ''}`).join('\n')
+        : '\nNo catalog provided.';
 
       const userPrompt = [
-        'Analyze this photo or screenshot of a product, medicine blister strip, box, bottle, or retail package.',
-        'Read BOTH English and Bengali (বাংলা) text printed on the item, including dot-matrix or stamped inkjet batch labels.',
-        'Identify the primary product name/brand/strength/size (for example: "Sompraz 20", "ACME\'S BASOK 100 ml", "Sesa Ayurvedic 100ml").',
-        'Also extract batch & pricing label details when printed on the box/strip:',
-        '- batchNo: Batch / Lot number (e.g. "260051130"). Empty string if not visible.',
-        '- mfgDate: Manufacturing date printed on the item (e.g. "10/2026" or "2026-10-01"). Empty string if not visible.',
-        '- expiryDate: Expiry date in YYYY-MM-DD (if only MM/YYYY like "09/2028", convert to the last day of that month: "2028-09-30"). Empty string if not visible.',
-        '- mrpPrice: Printed IP / MRP / Price numeric value (e.g. "IP Tk.: 70.00" -> 70). 0 if not visible.',
-        'Return a tight normalized bounding box box2d = [ymin, xmin, ymax, xmax] (integers 0 to 1000) around the clearest single horizontal line/label showing the main product name on the strip or package. If no clear product name text is visible, return [].',
-        'Also match the recognized product against the Store Product Catalog below. Return the top matching catalog IDs (up to 12) ranked from highest to lowest confidence (matching brand, strength, weight/volume, Bengali transliteration, or spelling variations). Only include strong matches with confidence >= 80.',
+        'Fast retail/pharmacy package OCR + catalog match. Read English & Bengali text and dot-matrix batch labels.',
+        'Extract: detectedText (short product name/strength/size ONLY; remove all apostrophes like \' so "ACME\'S" -> "ACMES"), detectedBengali (no apostrophes), batchNo, mfgDate, expiryDate (YYYY-MM-DD; MM/YYYY -> last day of month), mrpPrice (numeric IP/MRP Tk, 0 if missing), keywords (up to 6 short lowercase words, no apostrophes), box2d ([ymin,xmin,ymax,xmax] 0-1000 around main product name), and matches (top catalog IDs with confidence >= 80, max 8). Never invent catalog IDs.',
         catalogPromptSection,
       ].join('\n');
 
@@ -202,7 +198,7 @@ async function startServer() {
         ai.interactions.create({
           model: 'gemini-3.5-flash-lite',
           system_instruction:
-            'You are a fast, accurate retail and pharmacy packaging OCR & product matcher. Keep detectedText concise (product name, strength, and size only — do not dump batch/expiry/price into detectedText). Respond strictly with JSON matching the requested schema. Never invent catalog IDs that do not appear in the provided list.',
+            'Fast JSON-only OCR and product matcher. Strip apostrophes from product names and keywords.',
           input: [
             {
               type: 'image',
@@ -224,58 +220,27 @@ async function startServer() {
             schema: {
               type: 'object',
               properties: {
-                detectedText: {
-                  type: 'string',
-                  description: 'Primary English or main product name read from the image (empty string if unreadable).',
-                },
-                detectedBengali: {
-                  type: 'string',
-                  description: 'Bengali product name read from the image, if visible (empty string otherwise).',
-                },
-                batchNo: {
-                  type: 'string',
-                  description: 'Batch or Lot number printed on the package/strip (empty string if not visible).',
-                },
-                mfgDate: {
-                  type: 'string',
-                  description: 'Manufacturing date as printed on the package (empty string if not visible).',
-                },
-                expiryDate: {
-                  type: 'string',
-                  description: 'Expiry date formatted as YYYY-MM-DD (empty string if not visible).',
-                },
-                mrpPrice: {
-                  type: 'number',
-                  description: 'Numeric IP / MRP / printed price in Tk (0 if not visible).',
-                },
-                keywords: {
-                  type: 'array',
-                  items: { type: 'string' },
-                  description: 'Short lowercase search keywords: brand, generic name, strength, size/volume/weight.',
-                },
-                allText: {
-                  type: 'string',
-                  description: 'Concise readable text summary from packaging (generic name, dosage, manufacturer, pack size, batch/expiry).',
-                },
-                box2d: {
-                  type: 'array',
-                  items: { type: 'integer' },
-                  description: 'Normalized [ymin, xmin, ymax, xmax] coordinates (0-1000) tightly framing the clearest main product name label.',
-                },
+                detectedText: { type: 'string' },
+                detectedBengali: { type: 'string' },
+                batchNo: { type: 'string' },
+                mfgDate: { type: 'string' },
+                expiryDate: { type: 'string' },
+                mrpPrice: { type: 'number' },
+                keywords: { type: 'array', items: { type: 'string' } },
+                box2d: { type: 'array', items: { type: 'integer' } },
                 matches: {
                   type: 'array',
                   items: {
                     type: 'object',
                     properties: {
-                      id: { type: 'string', description: 'Exact Product ID from the provided catalog.' },
-                      confidence: { type: 'integer', description: 'Match confidence score from 80 to 100.' },
-                      reason: { type: 'string', description: 'Short reason why this item matches.' },
+                      id: { type: 'string' },
+                      confidence: { type: 'integer' },
                     },
-                    required: ['id', 'confidence', 'reason'],
+                    required: ['id', 'confidence'],
                   },
                 },
               },
-              required: ['detectedText', 'detectedBengali', 'batchNo', 'mfgDate', 'expiryDate', 'mrpPrice', 'keywords', 'allText', 'box2d', 'matches'],
+              required: ['detectedText', 'detectedBengali', 'batchNo', 'mfgDate', 'expiryDate', 'mrpPrice', 'keywords', 'box2d', 'matches'],
             },
           },
         })
@@ -292,20 +257,19 @@ async function startServer() {
         });
       }
 
-      const detectedText = sanitizeText(parsed.detectedText, 120);
-      const detectedBengali = sanitizeText(parsed.detectedBengali, 120);
+      const detectedText = stripApostrophes(sanitizeText(parsed.detectedText, 120));
+      const detectedBengali = stripApostrophes(sanitizeText(parsed.detectedBengali, 120));
       const batchNo = sanitizeText(parsed.batchNo, 80);
       const mfgDate = sanitizeText(parsed.mfgDate, 40);
       const expiryDate = normalizeExpiryDate(parsed.expiryDate);
       const mrpPrice = normalizePrice(parsed.mrpPrice);
-      const allText = sanitizeText(parsed.allText, 300);
       const keywords = Array.isArray(parsed.keywords)
-        ? parsed.keywords.map((k) => sanitizeText(k, 50)).filter(Boolean).slice(0, 12)
+        ? parsed.keywords.map((k) => stripApostrophes(sanitizeText(k, 50))).filter(Boolean).slice(0, 8)
         : [];
       const box2d = normalizeBox2d(parsed.box2d);
 
       const seenMatchIds = new Set<string>();
-      const matches: Array<{ id: string; confidence: number; reason: string }> = [];
+      const matches: Array<{ id: string; confidence: number }> = [];
       if (Array.isArray(parsed.matches)) {
         for (const m of parsed.matches) {
           if (!m || typeof m !== 'object') continue;
@@ -315,11 +279,7 @@ async function startServer() {
           const confidence = Math.max(0, Math.min(100, Math.round(Number(mObj.confidence) || 0)));
           if (confidence < 80) continue;
           seenMatchIds.add(id);
-          matches.push({
-            id,
-            confidence,
-            reason: sanitizeText(mObj.reason, 120),
-          });
+          matches.push({ id, confidence });
         }
       }
       matches.sort((a, b) => b.confidence - a.confidence);
@@ -333,9 +293,8 @@ async function startServer() {
         expiryDate,
         mrpPrice,
         keywords,
-        allText,
         box2d,
-        matches: matches.slice(0, 12),
+        matches: matches.slice(0, 8),
         catalogCount: catalog.length,
       });
     } catch (err: unknown) {
