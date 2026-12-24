@@ -194,15 +194,15 @@ async function startServer() {
         '- expiryDate: Expiry date in YYYY-MM-DD (if only MM/YYYY like "09/2028", convert to the last day of that month: "2028-09-30"). Empty string if not visible.',
         '- mrpPrice: Printed IP / MRP / Price numeric value (e.g. "IP Tk.: 70.00" -> 70). 0 if not visible.',
         'Return a tight normalized bounding box box2d = [ymin, xmin, ymax, xmax] (integers 0 to 1000) around the clearest single horizontal line/label showing the main product name on the strip or package. If no clear product name text is visible, return [].',
-        'Also match the recognized product against the Store Product Catalog below. Return the top matching catalog IDs (up to 12) ranked from highest to lowest confidence, including close/partial matches (matching brand, strength, weight/volume, Bengali transliteration, or spelling variations). Only include plausible matches with confidence >= 25.',
+        'Also match the recognized product against the Store Product Catalog below. Return the top matching catalog IDs (up to 12) ranked from highest to lowest confidence (matching brand, strength, weight/volume, Bengali transliteration, or spelling variations). Only include strong matches with confidence >= 80.',
         catalogPromptSection,
       ].join('\n');
 
       const interaction = await runWithRetry(() =>
         ai.interactions.create({
-          model: 'gemini-helium',
+          model: 'gemini-3.5-flash-lite',
           system_instruction:
-            'You are a fast, accurate retail and pharmacy packaging OCR & product matcher. Respond strictly with JSON matching the requested schema. Never invent catalog IDs that do not appear in the provided list.',
+            'You are a fast, accurate retail and pharmacy packaging OCR & product matcher. Keep detectedText concise (product name, strength, and size only — do not dump batch/expiry/price into detectedText). Respond strictly with JSON matching the requested schema. Never invent catalog IDs that do not appear in the provided list.',
           input: [
             {
               type: 'image',
@@ -215,7 +215,7 @@ async function startServer() {
             },
           ],
           generation_config: {
-            thinking_level: 'low',
+            thinking_level: 'minimal',
           },
           store: false,
           response_format: {
@@ -268,7 +268,7 @@ async function startServer() {
                     type: 'object',
                     properties: {
                       id: { type: 'string', description: 'Exact Product ID from the provided catalog.' },
-                      confidence: { type: 'integer', description: 'Match confidence score from 25 to 100.' },
+                      confidence: { type: 'integer', description: 'Match confidence score from 80 to 100.' },
                       reason: { type: 'string', description: 'Short reason why this item matches.' },
                     },
                     required: ['id', 'confidence', 'reason'],
@@ -313,7 +313,7 @@ async function startServer() {
           const id = sanitizeText(mObj.id, 60);
           if (!id || !validIds.has(id) || seenMatchIds.has(id)) continue;
           const confidence = Math.max(0, Math.min(100, Math.round(Number(mObj.confidence) || 0)));
-          if (confidence < 25) continue;
+          if (confidence < 80) continue;
           seenMatchIds.add(id);
           matches.push({
             id,

@@ -133,36 +133,68 @@ async function loadCatalogForTarget(target) {
     return normalized;
 }
 
+const GENERIC_MATCH_TOKENS = new Set([
+    'ml', 'gm', 'mg', 'kg', 'ltr', 'liter', 'litre', 'pcs', 'pc', 'pack', 'box', 'bottle',
+    'tin', 'jar', 'tube', 'strip', 'tab', 'tablet', 'tablets', 'cap', 'capsule', 'capsules',
+    'syrup', 'suspension', 'solution', 'drops', 'cream', 'gel', 'ointment', 'lotion', 'soap',
+    'shampoo', 'oil', 'powder', 'sachet', 'new', 'extra', 'plus', 'pro', 'soft', 'care', 'tk', 'mrp', 'ip',
+]);
+
+function isGenericToken(tok) {
+    const t = String(tok || '').trim().toLowerCase();
+    if (!t || t.length < 3) return true;
+    if (GENERIC_MATCH_TOKENS.has(t)) return true;
+    // Pure numbers or number+unit like "100", "100ml", "100 ml", "50gm"
+    if (/^\d+(?:\.\d+)?\s*(?:ml|gm|g|mg|kg|ltr|l|pcs|pc)?$/i.test(t)) return true;
+    return false;
+}
+
 function scoreLocalMatch(prod, terms) {
     if (!terms.length) return 0;
     const haystack = `${prod.name} ${prod.brand} ${prod.category} ${prod.barcode} ${prod.id}`.toLowerCase();
     const nameLower = prod.name.toLowerCase();
     let score = 0;
     let hits = 0;
+    let distinctiveHits = 0;
     for (const rawTerm of terms) {
         const t = String(rawTerm || '').trim().toLowerCase();
         if (t.length < 2) continue;
+        const generic = isGenericToken(t);
         if (nameLower === t) {
             score += 95;
             hits++;
+            if (!generic) distinctiveHits++;
         } else if (nameLower.includes(t)) {
-            score += t.length >= 4 ? 42 : 24;
+            if (!generic) {
+                score += t.length >= 4 ? 42 : 24;
+                distinctiveHits++;
+            } else {
+                score += 6;
+            }
             hits++;
         } else if (haystack.includes(t)) {
-            score += 20;
+            if (!generic) {
+                score += 20;
+                distinctiveHits++;
+            } else {
+                score += 4;
+            }
             hits++;
-        } else if (t.length >= 4) {
+        } else if (!generic && t.length >= 4) {
             // Prefix fuzzy check (e.g. sompraz / sompra)
             const stem = t.slice(0, Math.max(4, t.length - 1));
             if (haystack.includes(stem)) {
                 score += 14;
                 hits++;
+                distinctiveHits++;
             }
         }
     }
-    if (!hits) return 0;
-    return Math.min(92, Math.round(score + (hits >= 2 ? 12 : 0)));
+    if (!hits || !distinctiveHits) return 0;
+    return Math.min(92, Math.round(score + (hits >= 2 && distinctiveHits >= 1 ? 12 : 0)));
 }
+
+const MIN_SCAN_MATCH_CONFIDENCE = 80;
 
 function buildCombinedMatches(catalog, serverMatches, meta) {
     const byId = new Map();
@@ -176,6 +208,8 @@ function buildCombinedMatches(catalog, serverMatches, meta) {
 
     // 1. Server-ranked matches first (supports multi-batch items in Quick Sale)
     for (const m of serverMatches || []) {
+        const conf = Math.round(Number(m.confidence) || 0);
+        if (conf < MIN_SCAN_MATCH_CONFIDENCE) continue;
         const group = byId.get(m.id);
         if (!group) continue;
         for (const prod of group) {
@@ -184,7 +218,7 @@ function buildCombinedMatches(catalog, serverMatches, meta) {
             resultKeys.add(key);
             merged.push({
                 product: prod,
-                confidence: m.confidence || 70,
+                confidence: conf,
                 reason: m.reason || '',
                 source: 'matched',
             });
@@ -212,7 +246,7 @@ function buildCombinedMatches(catalog, serverMatches, meta) {
             const key = `${prod.id}__${prod.batch}`;
             if (resultKeys.has(key)) continue;
             const s = scoreLocalMatch(prod, terms);
-            if (s >= 22) {
+            if (s >= MIN_SCAN_MATCH_CONFIDENCE) {
                 localCandidates.push({
                     product: prod,
                     confidence: s,
@@ -231,7 +265,7 @@ function buildCombinedMatches(catalog, serverMatches, meta) {
     }
 
     merged.sort((a, b) => b.confidence - a.confidence);
-    return merged.slice(0, 20);
+    return merged.filter((m) => m.confidence >= MIN_SCAN_MATCH_CONFIDENCE).slice(0, 20);
 }
 
 function updateModalLanguageLabels() {
@@ -334,6 +368,7 @@ function setSheetState(mode, options = {}) {
 function renderKeywordsBar() {
     const keywordsEl = document.getElementById('stripDetectedKeywords');
     if (!keywordsEl) return;
+    const bn = isBn();
     const chips = [];
     const metaBadges = [];
     if (stripDetectedMeta.batchNo) {
@@ -440,7 +475,7 @@ function renderProductSelectionList() {
         container.innerHTML = `
             <div class="strip-empty-list">
                 <i class="fas fa-box-open"></i>
-                <div>${bn ? 'কোনো পণ্য পাওয়া যায়নি। উপরের সার্চ বক্সে নাম লিখুন।' : 'No matching items. Try searching by name above.'}</div>
+                <div>${bn ? '৮০%+ মিলযুক্ত কোনো পণ্য পাওয়া যায়নি। সব পণ্য দেখতে All চাপুন বা উপরে খুঁজুন।' : 'No matching items (≥80%). Tap All to browse or search above.'}</div>
             </div>`;
         return;
     }
@@ -633,7 +668,7 @@ async function analyzeLiveFrame(dataUrl, base64, mimeType) {
                 stripAutoScanPaused = true;
                 stopAutoScanLoop();
                 if (pillText) pillText.textContent = bn ? 'ক্যামেরা চালু আছে (ম্যানুয়াল)' : 'Camera live (tap Capture)';
-                stripShowAllCatalog = true;
+                stripShowAllCatalog = false;
                 setSheetState('error', { message: data.error || 'Scanning service unavailable.' });
                 return;
             }
@@ -664,7 +699,7 @@ async function analyzeLiveFrame(dataUrl, base64, mimeType) {
             stripDetectedMeta = meta;
             stripLastBox2d = Array.isArray(data.box2d) && data.box2d.length === 4 ? data.box2d : null;
             stripCurrentMatches = matches;
-            stripShowAllCatalog = matches.length === 0;
+            stripShowAllCatalog = false;
             stripFilterText = '';
 
             const capturedImg = document.getElementById('stripCapturedImg');
@@ -705,7 +740,7 @@ async function analyzeLiveFrame(dataUrl, base64, mimeType) {
         if (stripLiveErrorCount >= 2) {
             stripAutoScanPaused = true;
             stopAutoScanLoop();
-            stripShowAllCatalog = true;
+            stripShowAllCatalog = false;
             setSheetState('error', { message: 'Could not reach scan server. Check connection or tap Upload Photo.' });
             return;
         }
@@ -922,6 +957,7 @@ async function analyzeCapturedImage(dataUrl, base64, mimeType) {
     stripAbortController = new AbortController();
 
     stripIsScanning = true;
+    stripCurrentMatches = [];
     stripShowAllCatalog = false;
     stripFilterText = '';
     stripLastBox2d = null;
@@ -981,7 +1017,7 @@ async function analyzeCapturedImage(dataUrl, base64, mimeType) {
 
         if (!resp.ok || !data.success) {
             playFeedbackChime(false);
-            stripShowAllCatalog = true;
+            stripShowAllCatalog = false;
             setSheetState('error', { message: data.error || 'Unable to scan image. Please try again.' });
             return;
         }
@@ -1008,28 +1044,29 @@ async function analyzeCapturedImage(dataUrl, base64, mimeType) {
         });
 
         stripCurrentMatches = buildCombinedMatches(stripCatalogCache, data.matches || [], stripDetectedMeta);
-
-        const bn = isBn();
-        const displayName = (bn && stripDetectedMeta.detectedBengali)
-            ? stripDetectedMeta.detectedBengali
-            : (stripDetectedMeta.detectedText || stripDetectedMeta.detectedBengali || '');
-
-        if (stripCurrentMatches.length > 0) {
-            playFeedbackChime(true);
-            setSheetState('found', { displayName: displayName || stripCurrentMatches[0].product.name });
-        } else {
-            playFeedbackChime(false);
-            stripShowAllCatalog = true;
-            setSheetState('nomatch', { displayName });
-        }
     } catch (err) {
         if (beam) beam.style.display = 'none';
         if (err && err.name === 'AbortError') return;
         playFeedbackChime(false);
-        stripShowAllCatalog = true;
+        stripShowAllCatalog = false;
         setSheetState('error', { message: 'Network error while scanning. Please check your connection and retry.' });
+        return;
     } finally {
         stripIsScanning = false;
+    }
+
+    const bn = isBn();
+    const displayName = (bn && stripDetectedMeta.detectedBengali)
+        ? stripDetectedMeta.detectedBengali
+        : (stripDetectedMeta.detectedText || stripDetectedMeta.detectedBengali || '');
+
+    if (stripCurrentMatches.length > 0) {
+        playFeedbackChime(true);
+        setSheetState('found', { displayName: displayName || stripCurrentMatches[0].product.name });
+    } else {
+        playFeedbackChime(false);
+        stripShowAllCatalog = false;
+        setSheetState('nomatch', { displayName });
     }
 }
 
