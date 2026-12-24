@@ -8697,6 +8697,104 @@ body.strip-modal-open {
     min-width: 268px;
 }
 
+.qp-price-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.qp-price-field {
+    min-width: 0;
+}
+
+.qp-price-label {
+    display: block;
+    font-size: 0.66rem;
+    font-weight: 700;
+    color: #64748b;
+    margin-bottom: 2px;
+    letter-spacing: 0.2px;
+}
+
+.qp-price-input {
+    width: 100%;
+    height: 28px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #0f172a;
+    background: #ffffff;
+    padding: 0 7px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    box-sizing: border-box;
+    -moz-appearance: textfield;
+}
+
+.qp-price-input::-webkit-outer-spin-button,
+.qp-price-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.qp-price-input:focus {
+    outline: none;
+    border-color: #10b981;
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.16);
+}
+
+[data-theme="dark"] .qp-price-label {
+    color: #94a3b8;
+}
+
+[data-theme="dark"] .qp-price-input {
+    background: #0f172a;
+    border-color: #334155;
+    color: #f8fafc;
+}
+
+.btn-prod-update {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: #4361ee;
+    color: #ffffff;
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.btn-prod-update:hover:not(:disabled) {
+    background: #3046bc;
+}
+
+.btn-prod-update:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+[data-theme="dark"] .btn-prod-update {
+    background: #4f46e5;
+    color: #ffffff;
+}
+
+[data-theme="dark"] .btn-prod-update:hover:not(:disabled) {
+    background: #4338ca;
+}
+
+.strip-kw-chip.meta-chip {
+    background: rgba(255, 255, 255, 0.22);
+    border-color: rgba(255, 255, 255, 0.45);
+    color: #ffffff;
+    font-weight: 800;
+    cursor: default;
+}
+
 
 
 

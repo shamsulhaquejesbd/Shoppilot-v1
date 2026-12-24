@@ -66,6 +66,64 @@ function normalizeBox2d(raw: unknown): [number, number, number, number] | null {
   return [ymin, xmin, ymax, xmax];
 }
 
+function normalizeExpiryDate(raw: unknown): string {
+  const s = sanitizeText(raw, 40);
+  if (!s) return '';
+  // YYYY-MM-DD
+  let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    if (y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+  // DD/MM/YYYY or DD-MM-YYYY
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (m) {
+    const d = Number(m[1]);
+    const mo = Number(m[2]);
+    const y = Number(m[3]);
+    if (y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+  // MM/YYYY or MM-YYYY (use last day of that month for expiry)
+  m = s.match(/^(\d{1,2})[-/.](\d{4})$/);
+  if (m) {
+    const mo = Number(m[1]);
+    const y = Number(m[2]);
+    if (y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12) {
+      const lastDay = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+      return `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+    }
+  }
+  // YYYY-MM
+  m = s.match(/^(\d{4})[-/.](\d{1,2})$/);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    if (y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12) {
+      const lastDay = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+      return `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+    }
+  }
+  return '';
+}
+
+function normalizePrice(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.round(raw * 100) / 100;
+  }
+  if (typeof raw === 'string') {
+    const cleaned = raw.replace(/[^\d.]/g, '');
+    const n = parseFloat(cleaned);
+    if (Number.isFinite(n) && n > 0) return Math.round(n * 100) / 100;
+  }
+  return 0;
+}
+
 async function runWithRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -128,8 +186,13 @@ async function startServer() {
 
       const userPrompt = [
         'Analyze this photo or screenshot of a product, medicine blister strip, box, bottle, or retail package.',
-        'Read BOTH English and Bengali (বাংলা) text printed on the item.',
-        'Identify the primary product name/brand/strength/size (for example: "Sompraz 20", "Sesa Ayurvedic 100ml", "Super Vasmol 33").',
+        'Read BOTH English and Bengali (বাংলা) text printed on the item, including dot-matrix or stamped inkjet batch labels.',
+        'Identify the primary product name/brand/strength/size (for example: "Sompraz 20", "ACME\'S BASOK 100 ml", "Sesa Ayurvedic 100ml").',
+        'Also extract batch & pricing label details when printed on the box/strip:',
+        '- batchNo: Batch / Lot number (e.g. "260051130"). Empty string if not visible.',
+        '- mfgDate: Manufacturing date printed on the item (e.g. "10/2026" or "2026-10-01"). Empty string if not visible.',
+        '- expiryDate: Expiry date in YYYY-MM-DD (if only MM/YYYY like "09/2028", convert to the last day of that month: "2028-09-30"). Empty string if not visible.',
+        '- mrpPrice: Printed IP / MRP / Price numeric value (e.g. "IP Tk.: 70.00" -> 70). 0 if not visible.',
         'Return a tight normalized bounding box box2d = [ymin, xmin, ymax, xmax] (integers 0 to 1000) around the clearest single horizontal line/label showing the main product name on the strip or package. If no clear product name text is visible, return [].',
         'Also match the recognized product against the Store Product Catalog below. Return the top matching catalog IDs (up to 12) ranked from highest to lowest confidence, including close/partial matches (matching brand, strength, weight/volume, Bengali transliteration, or spelling variations). Only include plausible matches with confidence >= 25.',
         catalogPromptSection,
@@ -169,6 +232,22 @@ async function startServer() {
                   type: 'string',
                   description: 'Bengali product name read from the image, if visible (empty string otherwise).',
                 },
+                batchNo: {
+                  type: 'string',
+                  description: 'Batch or Lot number printed on the package/strip (empty string if not visible).',
+                },
+                mfgDate: {
+                  type: 'string',
+                  description: 'Manufacturing date as printed on the package (empty string if not visible).',
+                },
+                expiryDate: {
+                  type: 'string',
+                  description: 'Expiry date formatted as YYYY-MM-DD (empty string if not visible).',
+                },
+                mrpPrice: {
+                  type: 'number',
+                  description: 'Numeric IP / MRP / printed price in Tk (0 if not visible).',
+                },
                 keywords: {
                   type: 'array',
                   items: { type: 'string' },
@@ -176,7 +255,7 @@ async function startServer() {
                 },
                 allText: {
                   type: 'string',
-                  description: 'Concise readable text summary from packaging (generic name, dosage, manufacturer, pack size).',
+                  description: 'Concise readable text summary from packaging (generic name, dosage, manufacturer, pack size, batch/expiry).',
                 },
                 box2d: {
                   type: 'array',
@@ -196,7 +275,7 @@ async function startServer() {
                   },
                 },
               },
-              required: ['detectedText', 'detectedBengali', 'keywords', 'allText', 'box2d', 'matches'],
+              required: ['detectedText', 'detectedBengali', 'batchNo', 'mfgDate', 'expiryDate', 'mrpPrice', 'keywords', 'allText', 'box2d', 'matches'],
             },
           },
         })
@@ -215,6 +294,10 @@ async function startServer() {
 
       const detectedText = sanitizeText(parsed.detectedText, 120);
       const detectedBengali = sanitizeText(parsed.detectedBengali, 120);
+      const batchNo = sanitizeText(parsed.batchNo, 80);
+      const mfgDate = sanitizeText(parsed.mfgDate, 40);
+      const expiryDate = normalizeExpiryDate(parsed.expiryDate);
+      const mrpPrice = normalizePrice(parsed.mrpPrice);
       const allText = sanitizeText(parsed.allText, 300);
       const keywords = Array.isArray(parsed.keywords)
         ? parsed.keywords.map((k) => sanitizeText(k, 50)).filter(Boolean).slice(0, 12)
@@ -245,6 +328,10 @@ async function startServer() {
         success: true,
         detectedText,
         detectedBengali,
+        batchNo,
+        mfgDate,
+        expiryDate,
+        mrpPrice,
         keywords,
         allText,
         box2d,
@@ -253,6 +340,7 @@ async function startServer() {
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
+      console.error('scan-product error:', msg);
       if (/API_KEY_INVALID|PERMISSION_DENIED|403|401/i.test(msg)) {
         return res.status(403).json({
           success: false,

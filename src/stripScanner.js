@@ -20,10 +20,11 @@ let stripCatalogCache = [];
 let stripCurrentMatches = [];
 let stripShowAllCatalog = false;
 let stripFilterText = '';
-let stripDetectedMeta = { detectedText: '', detectedBengali: '', keywords: [], allText: '' };
+let stripDetectedMeta = { detectedText: '', detectedBengali: '', batchNo: '', mfgDate: '', expiryDate: '', mrpPrice: 0, keywords: [], allText: '' };
 let stripAbortController = null;
 let stripAutoScanTimer = null;
 let stripAutoScanPaused = false;
+let stripLiveErrorCount = 0;
 let pasteListenerBound = false;
 
 function isBn() {
@@ -334,6 +335,19 @@ function renderKeywordsBar() {
     const keywordsEl = document.getElementById('stripDetectedKeywords');
     if (!keywordsEl) return;
     const chips = [];
+    const metaBadges = [];
+    if (stripDetectedMeta.batchNo) {
+        metaBadges.push({ label: `${bn ? 'ব্যাচ' : 'Batch'}: ${stripDetectedMeta.batchNo}`, icon: 'fa-hashtag' });
+    }
+    if (stripDetectedMeta.expiryDate) {
+        metaBadges.push({ label: `${bn ? 'মেয়াদ' : 'Exp'}: ${stripDetectedMeta.expiryDate}`, icon: 'fa-calendar-times' });
+    }
+    if (stripDetectedMeta.mfgDate) {
+        metaBadges.push({ label: `${bn ? 'উৎপাদন' : 'Mfg'}: ${stripDetectedMeta.mfgDate}`, icon: 'fa-calendar-check' });
+    }
+    if (stripDetectedMeta.mrpPrice > 0) {
+        metaBadges.push({ label: `MRP: ৳${formatPrice(stripDetectedMeta.mrpPrice)}`, icon: 'fa-money-bill-wave' });
+    }
     if (stripDetectedMeta.detectedText) chips.push(stripDetectedMeta.detectedText);
     if (stripDetectedMeta.detectedBengali && stripDetectedMeta.detectedBengali !== stripDetectedMeta.detectedText) {
         chips.push(stripDetectedMeta.detectedBengali);
@@ -344,16 +358,22 @@ function renderKeywordsBar() {
         }
         if (chips.length >= 6) break;
     }
-    if (!chips.length) {
+    if (!metaBadges.length && !chips.length) {
         keywordsEl.innerHTML = '';
         return;
     }
-    keywordsEl.innerHTML = chips.map((chip, idx) => `
+    const metaHtml = metaBadges.map((b) => `
+        <span class="strip-kw-chip meta-chip">
+            <i class="fas ${b.icon}"></i> ${escapeHtml(b.label)}
+        </span>
+    `).join('');
+    const kwHtml = chips.map((chip, idx) => `
         <button type="button" class="strip-kw-chip" data-chip-idx="${idx}">
             <i class="fas fa-tag"></i> ${escapeHtml(chip)}
         </button>
     `).join('');
-    keywordsEl.querySelectorAll('.strip-kw-chip').forEach((btn) => {
+    keywordsEl.innerHTML = metaHtml + kwHtml;
+    keywordsEl.querySelectorAll('button.strip-kw-chip').forEach((btn) => {
         btn.addEventListener('click', () => {
             const idx = Number(btn.getAttribute('data-chip-idx'));
             if (chips[idx]) window.filterStripScanList(chips[idx]);
@@ -606,9 +626,10 @@ async function analyzeLiveFrame(dataUrl, base64, mimeType) {
 
         const data = await resp.json().catch(() => ({ success: false, error: 'Invalid server response.' }));
 
-        // Immediately stop auto-scanning on missing key / auth / quota errors — never loop errors
+        // Immediately stop auto-scanning on config/auth/quota errors or repeated server failures
         if (!resp.ok || !data.success) {
-            if (resp.status === 503 || resp.status === 401 || resp.status === 403 || resp.status === 429) {
+            stripLiveErrorCount++;
+            if (resp.status === 400 || resp.status === 401 || resp.status === 403 || resp.status === 429 || resp.status === 503 || stripLiveErrorCount >= 2) {
                 stripAutoScanPaused = true;
                 stopAutoScanLoop();
                 if (pillText) pillText.textContent = bn ? 'ক্যামেরা চালু আছে (ম্যানুয়াল)' : 'Camera live (tap Capture)';
@@ -616,27 +637,34 @@ async function analyzeLiveFrame(dataUrl, base64, mimeType) {
                 setSheetState('error', { message: data.error || 'Scanning service unavailable.' });
                 return;
             }
-            if (pillText) pillText.textContent = bn ? 'লাইভ স্ক্যান চলছে...' : 'Live camera scanning...';
+            if (pillText) pillText.textContent = bn ? 'পুনরায় চেষ্টা হচ্ছে...' : 'Retrying scan...';
             return;
         }
+
+        stripLiveErrorCount = 0;
 
         const meta = {
             detectedText: data.detectedText || '',
             detectedBengali: data.detectedBengali || '',
+            batchNo: data.batchNo || '',
+            mfgDate: data.mfgDate || '',
+            expiryDate: data.expiryDate || '',
+            mrpPrice: parseFloat(data.mrpPrice) || 0,
             keywords: Array.isArray(data.keywords) ? data.keywords : [],
             allText: data.allText || '',
         };
         const matches = buildCombinedMatches(stripCatalogCache, data.matches || [], meta);
+        const hasBatchLabel = Boolean(meta.batchNo || meta.expiryDate);
 
-        // Only freeze camera once a real product match or clear text is detected
-        if (matches.length > 0) {
+        // Freeze camera once a product match OR a clear batch/expiry label (for Quick Purchase) is detected
+        if (matches.length > 0 || (stripTarget === 'qp' && hasBatchLabel)) {
             stopAutoScanLoop();
             stopCameraStream();
 
             stripDetectedMeta = meta;
             stripLastBox2d = Array.isArray(data.box2d) && data.box2d.length === 4 ? data.box2d : null;
             stripCurrentMatches = matches;
-            stripShowAllCatalog = false;
+            stripShowAllCatalog = matches.length === 0;
             stripFilterText = '';
 
             const capturedImg = document.getElementById('stripCapturedImg');
@@ -658,9 +686,14 @@ async function analyzeLiveFrame(dataUrl, base64, mimeType) {
 
             const displayName = (bn && meta.detectedBengali)
                 ? meta.detectedBengali
-                : (meta.detectedText || meta.detectedBengali || matches[0].product.name);
-            playFeedbackChime(true);
-            setSheetState('found', { displayName });
+                : (meta.detectedText || meta.detectedBengali || (matches[0] ? matches[0].product.name : ''));
+            if (matches.length > 0) {
+                playFeedbackChime(true);
+                setSheetState('found', { displayName });
+            } else {
+                playFeedbackChime(false);
+                setSheetState('nomatch', { displayName: displayName || (meta.batchNo ? `Batch ${meta.batchNo}` : '') });
+            }
         } else if (pillText) {
             pillText.textContent = meta.detectedText
                 ? (bn ? `দেখা যাচ্ছে: ${meta.detectedText}` : `Seeing: ${meta.detectedText}`)
@@ -668,6 +701,14 @@ async function analyzeLiveFrame(dataUrl, base64, mimeType) {
         }
     } catch (err) {
         if (err && err.name === 'AbortError') return;
+        stripLiveErrorCount++;
+        if (stripLiveErrorCount >= 2) {
+            stripAutoScanPaused = true;
+            stopAutoScanLoop();
+            stripShowAllCatalog = true;
+            setSheetState('error', { message: 'Could not reach scan server. Check connection or tap Upload Photo.' });
+            return;
+        }
         if (pillText) pillText.textContent = bn ? 'লাইভ স্ক্যান চলছে...' : 'Live camera scanning...';
     } finally {
         if (stripAbortController === myController) {
@@ -948,6 +989,10 @@ async function analyzeCapturedImage(dataUrl, base64, mimeType) {
         stripDetectedMeta = {
             detectedText: data.detectedText || '',
             detectedBengali: data.detectedBengali || '',
+            batchNo: data.batchNo || '',
+            mfgDate: data.mfgDate || '',
+            expiryDate: data.expiryDate || '',
+            mrpPrice: parseFloat(data.mrpPrice) || 0,
             keywords: Array.isArray(data.keywords) ? data.keywords : [],
             allText: data.allText || '',
         };
@@ -1049,8 +1094,9 @@ window.openStripScanner = async function(target = 'qs') {
     stripCurrentMatches = [];
     stripShowAllCatalog = false;
     stripFilterText = '';
-    stripDetectedMeta = { detectedText: '', detectedBengali: '', keywords: [], allText: '' };
+    stripDetectedMeta = { detectedText: '', detectedBengali: '', batchNo: '', mfgDate: '', expiryDate: '', mrpPrice: 0, keywords: [], allText: '' };
     stripLastBox2d = null;
+    stripLiveErrorCount = 0;
 
     updateModalLanguageLabels();
     setSheetState('idle');
@@ -1141,6 +1187,7 @@ window.retakeStripScan = async function() {
     }
     stripIsScanning = false;
     stripAutoScanPaused = false;
+    stripLiveErrorCount = 0;
     stripCurrentMatches = [];
     stripShowAllCatalog = false;
     stripFilterText = '';
@@ -1225,13 +1272,19 @@ window.selectStripScannedProduct = function(productId, batchNo) {
 
     if (stripTarget === 'qp') {
         if (typeof window.qp_selectProduct === 'function') {
-            window.qp_selectProduct(prod.id);
+            const scannedMeta = {
+                batchNo: stripDetectedMeta.batchNo || '',
+                expiryDate: stripDetectedMeta.expiryDate || '',
+                mrpPrice: parseFloat(stripDetectedMeta.mrpPrice) || 0,
+            };
+            window.qp_selectProduct(prod.id, scannedMeta);
         }
         const tip = document.getElementById('qp_barcode_tip');
         if (tip) {
-            tip.textContent = `✓ Added: ${prod.name}`;
+            const extra = stripDetectedMeta.batchNo ? ` (Batch: ${stripDetectedMeta.batchNo})` : '';
+            tip.textContent = `✓ Added: ${prod.name}${extra}`;
             tip.style.color = '#10b981';
-            setTimeout(() => { if (tip) tip.textContent = ''; }, 3000);
+            setTimeout(() => { if (tip) tip.textContent = ''; }, 3500);
         }
     } else {
         if (typeof window.addQuickCartItem === 'function') {

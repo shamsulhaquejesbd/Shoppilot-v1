@@ -684,7 +684,7 @@ window.loadTopProducts = function() {
 // PRODUCTS
 window.loadProductsData = function() {
     const tbody = document.getElementById('productTableBody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="11" class="text-center"><i class="fas fa-spinner fa-spin"></i> Loading...</td></tr>';
+    if (tbody) tbody.innerHTML = '<tr><td colspan="12" class="text-center"><i class="fas fa-spinner fa-spin"></i> Loading...</td></tr>';
     google.script.run.withSuccessHandler(prods => {
         const unique = [];
         const seen = new Set();
@@ -868,6 +868,7 @@ window.renderProductTable = function() {
     }
     const start = (prodPage - 1) * rowsPerPage;
     const items = filteredProducts.slice(start, start + rowsPerPage);
+    const isViewer = window.isViewerRole();
     tbody.innerHTML = items.map(p => {
         const pid = p.Product_ID || p.product_id || '';
         const barcode = p.Barcode || p.barcode || '';
@@ -910,11 +911,9 @@ window.renderProductTable = function() {
             <td>৳${mPrice.toFixed(0)}</td>
             <td><span class="badge ${stock <= 10 ? 'badge-low' : 'badge-ok'}">${stock <= 10 ? 'Low Stock' : status}</span></td>
             <td>
-                <div style="display:inline-flex; gap:6px;">
-                    <button type="button" class="btn-icon" onclick="openPrintBarcodeModal('${escapeHtml(pid)}')" title="Print Barcode Sticker" style="color: #4361ee; background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 6px; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;"><i class="fas fa-print"></i></button>
-                    ${CURRENT_USER.Role === 'Admin' ? `
-                        <button type="button" class="btn-icon btn-edit" onclick="editProduct('${escapeHtml(pid)}')" title="Edit Product"><i class="fas fa-edit"></i></button>
-                    ` : ''}
+                <div style="display:inline-flex; gap:6px; align-items:center;">
+                    <button type="button" class="btn-icon" onclick="openPrintBarcodeModal(this.dataset.pid)" data-pid="${escapeHtml(pid)}" title="Print Barcode Sticker" style="color: #4361ee; background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 6px; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;"><i class="fas fa-print"></i></button>
+                    <button type="button" class="btn-prod-update" ${isViewer ? 'disabled aria-label="Permission Denied: Viewers cannot update products" title="Permission Denied: Viewers cannot update products"' : `data-pid="${escapeHtml(pid)}" onclick="editProduct(this.dataset.pid)" aria-label="Edit Product" title="Update Product"`}><i class="fas fa-edit"></i></button>
                 </div>
             </td>
         </tr>`;
@@ -1883,6 +1882,16 @@ window.editProduct = function(id) {
     if (pIdEl) pIdEl.disabled = true;
     setVal('p_name', p.Product_Name || p.product_name || '');
     setVal('p_barcode', p.Barcode || p.barcode || '');
+    const pCat = document.getElementById('p_category');
+    if (pCat && pCat.options.length <= 1 && Object.keys(categoryMap).length > 0) {
+        pCat.innerHTML = '<option value="">Select Category</option>' +
+            Object.entries(categoryMap).map(([cid, cname]) => `<option value="${escapeHtml(cid)}">${escapeHtml(cname)}</option>`).join('');
+    }
+    const pBrand = document.getElementById('p_brand');
+    if (pBrand && pBrand.options.length <= 1 && Object.keys(brandMap).length > 0) {
+        pBrand.innerHTML = '<option value="">Select Brand</option>' +
+            Object.entries(brandMap).map(([bid, bname]) => `<option value="${escapeHtml(bid)}">${escapeHtml(bname)}</option>`).join('');
+    }
     setVal('p_category', p.Category_ID || p.category_id || '');
     setVal('p_brand', p.Brand_ID || p.brand_id || '');
     const upcRaw = Math.max(1, parseInt(p.UPC || p.upc || '1', 10) || 1);
@@ -3964,7 +3973,7 @@ window.qp_scanBarcodeDirect = function(code) {
     }
 };
 
-window.qp_selectProduct = function(productId) {
+window.qp_selectProduct = function(productId, scannedMeta = null) {
     const prods = (qp_master_products && qp_master_products.length) ? qp_master_products : (allProducts && allProducts.length ? allProducts : Object.values(productMap || {}));
     const p = prods.find(item => (item.Product_ID || item.product_id || item.id) === productId) || productMap[productId];
     if (!p) return;
@@ -3974,9 +3983,13 @@ window.qp_selectProduct = function(productId) {
     let packSize = parseInt(p.UPC || p.upc || p.Pack_Size || p.pack_size || p.Carton_Size || 1) || 1;
     if (packSize <= 0) packSize = 1;
 
+    const scannedBatch = scannedMeta && scannedMeta.batchNo ? String(scannedMeta.batchNo).trim() : '';
+    const scannedExpiry = scannedMeta && /^\d{4}-\d{2}-\d{2}$/.test(String(scannedMeta.expiryDate || '')) ? String(scannedMeta.expiryDate) : '';
+    const scannedMrp = scannedMeta && parseFloat(scannedMeta.mrpPrice) > 0 ? parseFloat(scannedMeta.mrpPrice) : 0;
+
     const uCost = parseFloat(p.Cost_Price || p.cost_price || p.Unit_Price || p.unit_price || 0) || 0;
     const sPrice = parseFloat(p.Sale_Price || p.sale_price || p.price || 0) || 0;
-    const mPrice = parseFloat(p.MRP_Price || p.mrp_price || p.mrp || 0) || (sPrice ? Math.round(sPrice * 1.1) : 0);
+    const mPrice = scannedMrp || parseFloat(p.MRP_Price || p.mrp_price || p.mrp || 0) || (sPrice ? Math.round(sPrice * 1.1) : 0);
     const cCost = uCost * packSize;
 
     // Check if already in cart
@@ -3984,11 +3997,15 @@ window.qp_selectProduct = function(productId) {
     if (existing) {
         const curQty = getActiveUnitQty(existing, true);
         setActiveUnitQty(existing, curQty + 1, true);
+        if (scannedBatch) existing.batch = scannedBatch;
+        if (scannedExpiry) existing.expiry = scannedExpiry;
+        if (scannedMrp > 0) existing.mrpPrice = scannedMrp;
         qp_syncItemTotal(qp_cart.indexOf(existing));
     } else {
         const expDate = new Date();
         expDate.setFullYear(expDate.getFullYear() + 1);
-        const batchNo = `BT-${new Date().toISOString().slice(0,10).replace(/-/g,'')}-${Math.floor(1000 + Math.random()*9000)}`;
+        const batchNo = scannedBatch || `BT-${new Date().toISOString().slice(0,10).replace(/-/g,'')}-${Math.floor(1000 + Math.random()*9000)}`;
+        const resolvedExpiry = scannedExpiry || (p.Expiry_Date || p.expiry_date ? String(p.Expiry_Date || p.expiry_date).split('T')[0] : expDate.toISOString().split('T')[0]);
 
         const rawPata = p.Pata_Size !== undefined ? p.Pata_Size : (p.pata_size !== undefined ? p.pata_size : p.pataSize);
         const resolvedPata = Math.max(1, Math.min(packSize, parseInt(rawPata, 10) || (packSize >= 10 ? 10 : packSize)));
@@ -4003,7 +4020,7 @@ window.qp_selectProduct = function(productId) {
             pataSize: resolvedPata,
             unitMode: resolvedUnit,
             batch: batchNo,
-            expiry: (p.Expiry_Date || p.expiry_date ? String(p.Expiry_Date || p.expiry_date).split('T')[0] : expDate.toISOString().split('T')[0]),
+            expiry: resolvedExpiry,
             ctnQty: resolvedUnit === 'box' ? 1 : 0,
             pataQty: resolvedUnit === 'pata' ? 1 : 0,
             loosePcs: resolvedUnit === 'pcs' ? 1 : 0,
@@ -4136,6 +4153,16 @@ window.qp_updateCost = function(idx, val) {
     qp_calculateTotals();
 };
 
+window.qp_updateSalePrice = function(idx, val) {
+    if (!qp_cart[idx]) return;
+    qp_cart[idx].salePrice = Math.max(0, parseFloat(val) || 0);
+};
+
+window.qp_updateMrpPrice = function(idx, val) {
+    if (!qp_cart[idx]) return;
+    qp_cart[idx].mrpPrice = Math.max(0, parseFloat(val) || 0);
+};
+
 window.qp_updateBatch = function(idx, val) {
     if (!qp_cart[idx]) return;
     qp_cart[idx].batch = val;
@@ -4190,6 +4217,8 @@ window.qp_renderCart = function() {
         const freeQty = parseInt(item.freeQty) || 0;
         const paidPcs = computeCartPaidPcs(item, upc, true);
         const unitCost = parseFloat(item.unitCost) || 0;
+        const salePrice = parseFloat(item.salePrice) || 0;
+        const mrpPrice = parseFloat(item.mrpPrice) || 0;
         const lineTotal = Math.round(paidPcs * unitCost);
 
         const unitRate = mode === 'box' ? unitCost * upc : (mode === 'pata' ? unitCost * pataSize : unitCost);
@@ -4207,15 +4236,29 @@ window.qp_renderCart = function() {
                 </button>
             </div>
 
-            <!-- Mid Row: Pack Size, Cost, Total -->
+            <!-- Mid Row: Pack Size, Qty Badge, Total -->
             <div class="qs-card-mid-row" style="flex-wrap: wrap; gap: 4px;">
                 <div class="qs-card-mid-left" style="flex-wrap: wrap;">
                     <span style="color:#059669; font-weight:700;">1 CTN = ${upc} pcs</span>
-                    <span style="color:#cbd5e1;">|</span>
-                    <span>Cost: ৳<input type="number" step="0.01" value="${unitCost.toFixed(2)}" oninput="qp_updateCost(${idx}, this.value)" style="width:65px; height:22px; padding:1px 4px; font-size:0.78rem; border:1px solid #cbd5e1; border-radius:4px; font-weight:700; color:#0f172a;"></span>
                     <span class="qs-pcs-badge" id="qp_pcs_badge_${idx}" style="background:#ecfdf5; color:#065f46; border:1px solid #a7f3d0;">= ${paidPcs + freeQty} pcs</span>
                 </div>
                 <div class="qs-card-price-total" id="qp_line_total_${idx}" style="color: #059669;">৳ ${formatBD(lineTotal)}</div>
+            </div>
+
+            <!-- Price Row: Cost, Sale, MRP -->
+            <div class="qp-price-grid">
+                <div class="qp-price-field">
+                    <label class="qp-price-label">COST (৳)</label>
+                    <input type="number" step="0.01" min="0" class="qp-price-input" value="${unitCost.toFixed(2)}" oninput="qp_updateCost(${idx}, this.value)" aria-label="Cost Price">
+                </div>
+                <div class="qp-price-field">
+                    <label class="qp-price-label">SALE (৳)</label>
+                    <input type="number" step="0.01" min="0" class="qp-price-input" value="${salePrice.toFixed(2)}" oninput="qp_updateSalePrice(${idx}, this.value)" aria-label="Sale Price">
+                </div>
+                <div class="qp-price-field">
+                    <label class="qp-price-label">MRP (৳)</label>
+                    <input type="number" step="0.01" min="0" class="qp-price-input" value="${mrpPrice.toFixed(2)}" oninput="qp_updateMrpPrice(${idx}, this.value)" aria-label="MRP Price">
+                </div>
             </div>
 
             <!-- Batch & Expiry Inputs -->
