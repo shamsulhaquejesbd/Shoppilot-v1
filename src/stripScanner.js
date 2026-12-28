@@ -7,6 +7,8 @@
  * interactive matched product list for Quick Sale & Quick Purchase.
  */
 
+import { runLocalBrowserOcr } from './localOcr.js';
+
 let stripTarget = 'qs'; // 'qs' | 'qp'
 let stripStream = null;
 let stripFacingMode = 'environment';
@@ -48,6 +50,60 @@ function escapeHtml(str) {
 function stripApostrophes(str) {
     if (str === null || str === undefined) return '';
     return String(str).replace(/['\u2018\u2019\u02BC`]/g, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+function isStaticFirebaseHost() {
+    const host = (typeof window !== 'undefined' && window.location && window.location.hostname) || '';
+    return /(?:web\.app|firebaseapp\.com)$/i.test(host);
+}
+
+async function scanImageWithBestEngine(dataUrl, base64, mimeType, catalogPayload, signal, fastMode = false) {
+    const onOcrStatus = (status, pct) => {
+        if (status === 'loading tesseract core' || status === 'loading language traineddata') {
+            const pillText = document.getElementById('stripLiveStatusText');
+            const subEl = document.getElementById('stripResultSubtitle');
+            const label = pct !== null ? `Loading scanner (${pct}%)...` : 'Loading scanner...';
+            if (pillText && fastMode) pillText.textContent = label;
+            if (subEl && !fastMode) subEl.textContent = label;
+        }
+    };
+
+    // On static Firebase Hosting, run 100% client-side browser OCR directly —
+    // zero Cloud Run, zero Supabase Edge Function, and zero API keys required.
+    if (isStaticFirebaseHost()) {
+        return await runLocalBrowserOcr(dataUrl, catalogPayload, {
+            fastSinglePass: fastMode,
+            onStatus: onOcrStatus,
+        });
+    }
+
+    // In local / Node.js server preview (server.ts), try fast /api/scan-product first
+    // and fall back automatically to in-browser OCR if unavailable or unconfigured.
+    try {
+        const resp = await fetch('/api/scan-product', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal,
+            body: JSON.stringify({ imageBase64: base64, mimeType, catalog: catalogPayload }),
+        });
+        const contentType = String(resp.headers.get('content-type') || '');
+        if (contentType.includes('application/json')) {
+            const data = await resp.json().catch(() => null);
+            if (resp.ok && data && data.success) {
+                return data;
+            }
+            if (resp.status !== 404 && resp.status !== 503 && data && data.error) {
+                return data;
+            }
+        }
+    } catch (err) {
+        if (err && err.name === 'AbortError') throw err;
+    }
+
+    return await runLocalBrowserOcr(dataUrl, catalogPayload, {
+        fastSinglePass: fastMode,
+        onStatus: onOcrStatus,
+    });
 }
 
 function formatPrice(val) {
@@ -653,28 +709,24 @@ async function analyzeLiveFrame(dataUrl, base64, mimeType) {
             barcode: p.barcode,
         }));
 
-        const resp = await fetch('/api/scan-product', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: stripAbortController.signal,
-            body: JSON.stringify({
-                imageBase64: base64,
-                mimeType,
-                catalog: catalogPayload,
-            }),
-        });
+        const data = await scanImageWithBestEngine(
+            dataUrl,
+            base64,
+            mimeType,
+            catalogPayload,
+            stripAbortController.signal,
+            true
+        );
 
-        const data = await resp.json().catch(() => ({ success: false, error: 'Invalid server response.' }));
-
-        // Immediately stop auto-scanning on config/auth/quota errors or repeated server failures
-        if (!resp.ok || !data.success) {
+        // Immediately stop auto-scanning on config/auth/quota errors or repeated failures
+        if (!data || !data.success) {
             stripLiveErrorCount++;
-            if (resp.status === 400 || resp.status === 401 || resp.status === 403 || resp.status === 429 || resp.status === 503 || stripLiveErrorCount >= 2) {
+            if (stripLiveErrorCount >= 2) {
                 stripAutoScanPaused = true;
                 stopAutoScanLoop();
                 if (pillText) pillText.textContent = bn ? 'ক্যামেরা চালু আছে (ম্যানুয়াল)' : 'Camera live (tap Capture)';
                 stripShowAllCatalog = false;
-                setSheetState('error', { message: data.error || 'Scanning service unavailable.' });
+                setSheetState('error', { message: (data && data.error) || 'Scanning service unavailable.' });
                 return;
             }
             if (pillText) pillText.textContent = bn ? 'পুনরায় চেষ্টা হচ্ছে...' : 'Retrying scan...';
@@ -1005,25 +1057,21 @@ async function analyzeCapturedImage(dataUrl, base64, mimeType) {
             brand: p.brand,
         }));
 
-        const resp = await fetch('/api/scan-product', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: stripAbortController.signal,
-            body: JSON.stringify({
-                imageBase64: base64,
-                mimeType,
-                catalog: catalogPayload,
-            }),
-        });
-
-        const data = await resp.json().catch(() => ({ success: false, error: 'Invalid server response.' }));
+        const data = await scanImageWithBestEngine(
+            dataUrl,
+            base64,
+            mimeType,
+            catalogPayload,
+            stripAbortController.signal,
+            false
+        );
 
         if (beam) beam.style.display = 'none';
 
-        if (!resp.ok || !data.success) {
+        if (!data || !data.success) {
             playFeedbackChime(false);
             stripShowAllCatalog = false;
-            setSheetState('error', { message: data.error || 'Unable to scan image. Please try again.' });
+            setSheetState('error', { message: (data && data.error) || 'Unable to scan image. Please try again.' });
             return;
         }
 
